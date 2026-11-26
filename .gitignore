@@ -1,0 +1,17 @@
+# Local Codex skill bundles
+.agents/
+
+# Dependencies and generated output
+**/node_modules/
+**/dist/
+**/dist-ssr/
+
+# Local environment and credentials
+**/.env
+**/.env.*
+!**/.env.example
+**/serviceAccountKey.json
+
+# Logs and Windows metadata
+*.log
+desktop.ini
