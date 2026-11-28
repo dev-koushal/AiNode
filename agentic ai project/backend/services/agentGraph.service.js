@@ -16,6 +16,7 @@ import jwt from "jsonwebtoken";
 
 import { getCheckpointer } from "../config/langgraph-checkpointer.js";
 import { getMCPTools } from "../mcp/langgraph-mcp.js";
+import { getConnectedServiceIds } from "./capabilities.service.js";
 
 const SUPPORTED_MODELS = [
   "gpt-4.1-mini",
@@ -100,7 +101,7 @@ const invokeMcpTool = async (tool, args) => {
 // CREATE AGENT GRAPH
 // --------------------------------------------------
 
-const createAgentGraph = async (agent, userId) => {
+const createAgentGraph = async (agent, userId, selectedServices) => {
   if (!process.env.OPENAI_API_KEY) {
     throw new Error("OPENAI_API_KEY is not configured.");
   }
@@ -113,7 +114,7 @@ const createAgentGraph = async (agent, userId) => {
     throw new Error("MCP authentication is not configured.");
   }
 
-  const modelName = agent.model || "gpt-4.1-mini";
+  const modelName = agent?.model || "gpt-4.1-mini";
 
   if (!SUPPORTED_MODELS.includes(modelName)) {
     throw new Error("Unsupported OpenAI model.");
@@ -122,7 +123,7 @@ const createAgentGraph = async (agent, userId) => {
   const llm = new ChatOpenAI({
     apiKey: process.env.OPENAI_API_KEY,
     model: modelName,
-    temperature: agent.temperature ?? 0.7,
+    temperature: agent?.temperature ?? 0.7,
     maxRetries: 2,
     timeout: 30000,
   });
@@ -162,6 +163,10 @@ const createAgentGraph = async (agent, userId) => {
     "read_email",
   ]);
 
+  const listGithubIssuesMcpTool = findTool(mcpTools, ["automate_list_github_issues", "list_github_issues"]);
+  const searchNotionMcpTool = findTool(mcpTools, ["automate_search_notion", "search_notion"]);
+  const readNotionPageMcpTool = findTool(mcpTools, ["automate_read_notion_page", "read_notion_page"]);
+
   const publishInstagramImageMcpTool = findTool(mcpTools, [
     "automate_publish_instagram_image",
     "publish_instagram_image",
@@ -195,17 +200,58 @@ const analyzeImageMcpTool = findTool(mcpTools, [
 
     "automate_analyze_image",
 "analyze_image",
+    "automate_list_github_issues",
+    "list_github_issues",
+    "automate_search_notion",
+    "search_notion",
+    "automate_read_notion_page",
+    "read_notion_page",
   ]);
 
   const securedTools = mcpTools.filter(
     (tool) => !protectedToolNames.has(tool.name)
   );
 
+  // A general chat receives only the services explicitly selected for this
+  // turn. Saved agents use their configured capabilities unless the user has
+  // made a temporary selection in chat.
+  const serviceCapabilities = {
+    gmail: ["gmail.read", "gmail.send"],
+    googleCalendar: ["event.read", "event.schedule"],
+    instagram: ["post.instagram"],
+    github: ["github.issue.read"],
+    notion: ["notion.search", "notion.read"],
+  };
+  const serviceCapabilityIds = new Set(Object.values(serviceCapabilities).flat());
+  const allowedCapabilities = new Set(
+    selectedServices !== undefined
+      ? [
+          ...selectedServices.flatMap((service) => serviceCapabilities[service] || []),
+          ...(agent?.tools || []).filter((capability) => !serviceCapabilityIds.has(capability)),
+        ]
+      : (agent?.tools || [])
+  );
+  const connectedServices = new Set(await getConnectedServiceIds(userId));
+  const capabilityService = {
+    "gmail.read": "gmail",
+    "gmail.send": "gmail",
+    "event.read": "googleCalendar",
+    "event.schedule": "googleCalendar",
+    "post.instagram": "instagram",
+    "github.issue.read": "github",
+    "notion.search": "notion",
+    "notion.read": "notion",
+  };
+  for (const [capability, service] of Object.entries(capabilityService)) {
+    if (!connectedServices.has(service)) allowedCapabilities.delete(capability);
+  }
+  const allowImageAnalysis = !agent || allowedCapabilities.has("image.analyze");
+
   // --------------------------------------------------
   // SEND EMAIL TOOL
   // --------------------------------------------------
 
-  if (sendEmailMcpTool) {
+  if (sendEmailMcpTool && allowedCapabilities.has("gmail.send")) {
     securedTools.push(
       new DynamicStructuredTool({
         name: "send_email",
@@ -214,6 +260,7 @@ const analyzeImageMcpTool = findTool(mcpTools, [
 Send an email using the authenticated user's connected Gmail account.
 
 Infer a suitable email subject and body from the user's request.
+Write a complete, natural email that is ready to send. Never put placeholders such as [Recipient], [Your Name], or [Name] in the subject or body. If the recipient's name is unknown, use a neutral greeting ("Hello," or no greeting) and do not ask for their name. If the user's name is known from the conversation, use it in the sign-off; otherwise use a simple sign-off such as "Best," without a placeholder. Ask about the sender's preferred name only if the user explicitly wants a personalized sign-off and no name is available.
 
 If the user says "send an email and say hello":
 - Subject: Hello
@@ -266,7 +313,7 @@ The application will request explicit approval before sending the email.
   // CREATE CALENDAR EVENT TOOL
   // --------------------------------------------------
 
-  if (createCalendarMcpTool) {
+  if (createCalendarMcpTool && allowedCapabilities.has("event.schedule")) {
     securedTools.push(
       new DynamicStructuredTool({
         name: "create_calendar_event",
@@ -341,7 +388,7 @@ The application requires explicit approval before creating an event.
   // LIST CALENDAR EVENTS TOOL
   // --------------------------------------------------
 
-  if (listCalendarMcpTool) {
+  if (listCalendarMcpTool && allowedCapabilities.has("event.read")) {
     securedTools.push(
       new DynamicStructuredTool({
         name: "list_calendar_events",
@@ -398,7 +445,7 @@ This is a read-only action and does not require approval.
   // LIST / SEARCH EMAILS
   // --------------------------------------------------
 
-  if (listEmailsMcpTool) {
+  if (listEmailsMcpTool && allowedCapabilities.has("gmail.read")) {
     securedTools.push(
       new DynamicStructuredTool({
         name: "list_emails",
@@ -463,7 +510,7 @@ Rules:
   // READ SPECIFIC EMAIL
   // --------------------------------------------------
 
-  if (readEmailMcpTool) {
+  if (readEmailMcpTool && allowedCapabilities.has("gmail.read")) {
     securedTools.push(
       new DynamicStructuredTool({
         name: "read_email",
@@ -504,6 +551,45 @@ Never invent email content.
     );
   }
 
+  if (listGithubIssuesMcpTool && allowedCapabilities.has("github.issue.read")) {
+    securedTools.push(new DynamicStructuredTool({
+      name: "list_github_issues",
+      description: "List and summarize open issues assigned to the user across accessible GitHub repositories. Read-only.",
+      schema: z.object({
+        state: z.enum(["open", "closed", "all"]).default("open"),
+        maxResults: z.number().int().min(1).max(50).default(20),
+      }),
+      func: async (args) => invokeMcpTool(listGithubIssuesMcpTool, {
+        authToken: makeAuthToken(userId),
+        ...args,
+      }),
+    }));
+  }
+
+  if (searchNotionMcpTool && allowedCapabilities.has("notion.search")) {
+    securedTools.push(new DynamicStructuredTool({
+      name: "search_notion",
+      description: "Search the user's connected Notion workspace for pages matching a query. Read-only.",
+      schema: z.object({ query: z.string().trim().min(1).max(200), maxResults: z.number().int().min(1).max(20).default(10) }),
+      func: async (args) => invokeMcpTool(searchNotionMcpTool, {
+        authToken: makeAuthToken(userId),
+        ...args,
+      }),
+    }));
+  }
+
+  if (readNotionPageMcpTool && allowedCapabilities.has("notion.read")) {
+    securedTools.push(new DynamicStructuredTool({
+      name: "read_notion_page",
+      description: "Retrieve the text content of a page returned by search_notion. Read-only.",
+      schema: z.object({ pageId: z.string().trim().min(1) }),
+      func: async ({ pageId }) => invokeMcpTool(readNotionPageMcpTool, {
+        authToken: makeAuthToken(userId),
+        pageId,
+      }),
+    }));
+  }
+
   // --------------------------------------------------
   // PUBLISH INSTAGRAM IMAGE TOOL
   // --------------------------------------------------
@@ -512,7 +598,7 @@ Never invent email content.
 // ANALYZE IMAGE TOOL
 // --------------------------------------------------
 
-if (analyzeImageMcpTool) {
+if (analyzeImageMcpTool && allowImageAnalysis) {
   securedTools.push(
     new DynamicStructuredTool({
       name: "analyze_image",
@@ -555,7 +641,7 @@ Return the actual analysis from the image, not guesses based on its URL.
   );
 }
 
-  if (publishInstagramImageMcpTool) {
+  if (publishInstagramImageMcpTool && allowedCapabilities.has("post.instagram")) {
     securedTools.push(
       new DynamicStructuredTool({
         name: "publish_instagram_image",
@@ -652,7 +738,7 @@ Requirements:
   // --------------------------------------------------
 
   const systemPrompt = `
-${agent.instructions || "You are AInode, a helpful personal assistant."}
+${agent?.instructions || "You are AInode, a helpful personal assistant."}
 
 CURRENT DATE AND TIME:
 - Current date and time in Asia/Kolkata: ${currentDateTime}
@@ -675,9 +761,13 @@ IMPORTANT ACTION RULE:
 EMAIL SENDING RULES:
 1. Call send_email when the required details are available.
 2. Ask for the recipient only when it is missing and cannot be inferred.
+2a. Recipient names are optional. Never use name placeholders. Use a neutral greeting or omit the greeting when the recipient's name is unknown; do not ask for their name just to complete an email.
+2b. Use the sender's name only when the user has provided it in the conversation or their profile. If unknown, use a simple sign-off without a name; ask only if the user specifically requests their name in the sign-off.
+2c. For requests to improve or expand a draft, produce the complete improved email directly and continue to the existing approval step when the user asked to send it. Do not ask a redundant confirmation in chat.
 3. Never ask for passwords, tokens, API keys, or user IDs.
 4. The application requests approval before sending.
 5. Never claim an email was sent without tool confirmation.
+6. If send_email returns an error, clearly tell the user the email was not sent and relay the tool's specific reason and recovery step. Do not replace a specific error with a generic offer to draft the email manually.
 
 CALENDAR RULES:
 1. Call create_calendar_event when sufficient details are available.
@@ -701,6 +791,16 @@ GMAIL EMAIL READING RULES:
 8. Never invent email content.
 9. Reading and searching emails are read-only.
 10. Use list_emails and read_email, not their raw MCP tool names.
+
+GITHUB RULES:
+1. Use list_github_issues for requests to review the user's open GitHub issues.
+2. Summarize only issues returned by the tool; never invent repository activity.
+3. GitHub issue access is read-only.
+
+NOTION RULES:
+1. Use search_notion to find pages, then read_notion_page to retrieve relevant content.
+2. Summarize actual page content returned by the tools; do not infer undocumented steps.
+3. Notion access is read-only.
 
 INSTAGRAM PUBLISHING RULES:
 1. If the latest user message asks to post, publish, share or upload an
@@ -780,7 +880,7 @@ const chatNode = async (state) => {
     );
  
   const forcePublish =
-    Boolean(publishInstagramImageMcpTool) &&
+    securedTools.some((tool) => tool.name === "publish_instagram_image") &&
     hasImageUrl &&
     isExplicitInstagramPublishRequest(humanText) &&
     !alreadyCalled;
@@ -1380,6 +1480,7 @@ export const runAgentGraph = async ({
   message,
   threadId,
   userId,
+  selectedServices,
 }) => {
   if (!threadId) {
     throw new Error("threadId is required.");
@@ -1393,7 +1494,7 @@ export const runAgentGraph = async ({
     throw new Error("message is required.");
   }
 
-  const { graph, modelName } = await createAgentGraph(agent, userId);
+  const { graph, modelName } = await createAgentGraph(agent, userId, selectedServices);
 
   const result = await graph.invoke(
     {
@@ -1425,6 +1526,7 @@ export const resumeAgentGraph = async ({
   threadId,
   userId,
   approved,
+  selectedServices,
 }) => {
   if (!threadId) {
     throw new Error("threadId is required.");
@@ -1438,7 +1540,7 @@ export const resumeAgentGraph = async ({
     throw new Error("approved must be true or false.");
   }
 
-  const { graph, modelName } = await createAgentGraph(agent, userId);
+  const { graph, modelName } = await createAgentGraph(agent, userId, selectedServices);
 
   const result = await graph.invoke(
     new Command({

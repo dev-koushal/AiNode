@@ -25,7 +25,9 @@ export default function IntegrationCapsules({ compact = false }) {
     if (!service.provider) return;
     try {
       setConnecting(service.id);
-      const path = service.id === "instagram" ? "/api/integrations/instagram/auth" : "/api/integrations/google/connect";
+      const path = service.id === "instagram"
+        ? "/api/integrations/instagram/auth"
+        : `/api/integrations/${service.provider}/connect`;
       const { data } = await api.get(path);
       if (!data.success || !data.url) throw new Error("Authorization link unavailable.");
       window.location.assign(data.url);

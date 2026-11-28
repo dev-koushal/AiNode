@@ -14,7 +14,7 @@ const integrationConnectionSchema = new mongoose.Schema(
     provider: {
       type: String,
       required: true,
-      enum: ["google", "instagram"],
+      enum: ["google", "instagram", "github", "notion"],
     },
 
     // Gmail, Calendar, Instagram etc.
@@ -25,6 +25,8 @@ const integrationConnectionSchema = new mongoose.Schema(
           "gmail",
           "google_calendar",
           "instagram",
+          "github",
+          "notion",
         ],
       },
     ],

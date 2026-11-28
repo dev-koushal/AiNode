@@ -7,6 +7,7 @@ import {
 
 import Agent from "../models/agent.model.js";
 import { deductCredits } from "../utils/deductCredits.js";
+import { validateSelectedServices } from "../services/capabilities.service.js";
 
 const getScopedThreadId = ({ userId, agentId, threadId }) =>
   [userId.toString(), agentId.toString(), threadId].join(":");
@@ -86,11 +87,16 @@ export const chatWithAgent = async (req, res) => {
       threadId: conversationId,
     });
 
+    const selectedServices = req.body.selectedServices === undefined
+      ? undefined
+      : await validateSelectedServices(userId, req.body.selectedServices);
+
     const result = await runAgentGraph({
       agent,
       message: message.trim(),
       threadId: scopedThreadId,
       userId,
+      selectedServices,
     });
     if (result.interrupted) {
       return res.status(202).json({
@@ -121,6 +127,10 @@ export const chatWithAgent = async (req, res) => {
     });
   } catch (error) {
     formatError(error);
+
+    if (error.message?.includes("selectedServices") || error.message?.includes("selected service") || error.message?.includes("Connect ")) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
 
     return res.status(502).json({
       success: false,
@@ -182,11 +192,16 @@ export const approveEmail = async (req, res) => {
       threadId,
     });
 
+    const selectedServices = req.body.selectedServices === undefined
+      ? undefined
+      : await validateSelectedServices(userId, req.body.selectedServices);
+
     const result = await resumeAgentGraph({
       agent,
       threadId: scopedThreadId,
       userId,
       approved,
+      selectedServices,
     });
 
     if (result.interrupted) {
@@ -216,6 +231,10 @@ export const approveEmail = async (req, res) => {
     });
   } catch (error) {
     formatError(error);
+
+    if (error.message?.includes("selectedServices") || error.message?.includes("selected service") || error.message?.includes("Connect ")) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
 
     return res.status(500).json({
       success: false,

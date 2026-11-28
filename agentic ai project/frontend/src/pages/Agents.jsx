@@ -6,7 +6,6 @@ import {
   Plus,
   Search,
   Trash2,
-  Pencil,
   RefreshCw,
   AlertCircle,
 } from "lucide-react";
@@ -35,32 +34,23 @@ function Agents() {
   const [error, setError] = useState("");
   const [deletingId, setDeletingId] = useState(null);
 
-  const loadAgents = async () => {
-    try {
-      setLoading(true);
-      setError("");
-
-      const response = await fetchAgentsApi();
-
-      const agentList = Array.isArray(response)
-        ? response
-        : response?.agents ??
-          response?.data?.agents ??
-          response?.data ??
-          [];
-
-      setAgents(Array.isArray(agentList) ? agentList : []);
-    } catch (err) {
-      setError(
-        err.response?.data?.message || "Failed to load agents."
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadAgents();
+    let active = true;
+    fetchAgentsApi()
+      .then((response) => {
+        if (!active) return;
+        const agentList = Array.isArray(response)
+          ? response
+          : response?.agents ?? response?.data?.agents ?? response?.data ?? [];
+        setAgents(Array.isArray(agentList) ? agentList : []);
+      })
+      .catch((err) => {
+        if (active) setError(err.response?.data?.message || "Failed to load agents.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, []);
 
   const handleDelete = async (agent) => {
@@ -142,7 +132,7 @@ function Agents() {
               </h1>
 
               <p className="mt-2 text-sm text-[#76695f]">
-                Manage your AI agents and choose one to get started.
+                Save assistants for workflows you repeat. General chat can use connected services without an agent.
               </p>
             </div>
 

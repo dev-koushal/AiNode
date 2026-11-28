@@ -175,6 +175,8 @@ export const getIntegrations = async (req, res) => {
     const instagramConnection = integrations.find(
       (item) => item.provider === "instagram"
     );
+    const githubConnection = integrations.find((item) => item.provider === "github");
+    const notionConnection = integrations.find((item) => item.provider === "notion");
 
     res.status(200).json({
       success: true,
@@ -193,6 +195,14 @@ export const getIntegrations = async (req, res) => {
             instagramConnection?.services.includes("instagram") || false,
           username: instagramConnection?.account?.username || null,
         },
+        github: {
+          connected: Boolean(githubConnection?.services.includes("github")),
+          username: githubConnection?.account?.username || null,
+        },
+        notion: {
+          connected: Boolean(notionConnection?.services.includes("notion")),
+          displayName: notionConnection?.account?.displayName || null,
+        },
       },
     });
   } catch (error) {
@@ -203,6 +213,155 @@ export const getIntegrations = async (req, res) => {
       message: "Unable to fetch integrations",
     });
   }
+};
+
+const createOAuthState = (userId, purpose) => jwt.sign(
+  { userId: String(userId), purpose },
+  process.env.JWT_SECRET,
+  { expiresIn: "10m" }
+);
+
+const verifyOAuthState = (state, purpose) => {
+  const decoded = jwt.verify(state, process.env.JWT_SECRET);
+  if (decoded.purpose !== purpose || !decoded.userId) {
+    throw new Error("Invalid OAuth state.");
+  }
+  return decoded.userId;
+};
+
+export const connectGithub = async (req, res) => {
+  try {
+    const clientId = process.env.GITHUB_CLIENT_ID;
+    const redirectUri = process.env.GITHUB_REDIRECT_URI;
+    if (!clientId || !redirectUri || !process.env.JWT_SECRET) {
+      return res.status(500).json({ success: false, message: "GitHub OAuth environment variables are missing." });
+    }
+    const url = new URL("https://github.com/login/oauth/authorize");
+    url.searchParams.set("client_id", clientId);
+    url.searchParams.set("redirect_uri", redirectUri);
+    // Keep GitHub authorization to profile identity. The Issues endpoint is
+    // read-only here; avoid the OAuth App `repo` scope, which also grants writes.
+    url.searchParams.set("scope", "read:user");
+    url.searchParams.set("state", createOAuthState(req.user._id, "github-oauth"));
+    return res.status(200).json({ success: true, url: url.toString() });
+  } catch (error) {
+    console.error("Connect GitHub:", error.message);
+    return res.status(500).json({ success: false, message: "Unable to connect GitHub." });
+  }
+};
+
+export const githubCallback = async (req, res) => {
+  try {
+    const { code, state, error } = req.query;
+    if (error || typeof code !== "string" || typeof state !== "string") {
+      return res.redirect(`${process.env.FRONTEND_URL}/?github=error`);
+    }
+    const userId = verifyOAuthState(state, "github-oauth");
+    const { data: tokenData } = await axios.post(
+      "https://github.com/login/oauth/access_token",
+      { client_id: process.env.GITHUB_CLIENT_ID, client_secret: process.env.GITHUB_CLIENT_SECRET, code, redirect_uri: process.env.GITHUB_REDIRECT_URI },
+      { headers: { Accept: "application/json" }, timeout: 15000 }
+    );
+    if (!tokenData.access_token) throw new Error("GitHub did not return an access token.");
+    const { data: profile } = await axios.get("https://api.github.com/user", {
+      headers: { Authorization: `Bearer ${tokenData.access_token}`, Accept: "application/vnd.github+json" },
+      timeout: 15000,
+    });
+    const filter = { userId, provider: "github", providerAccountId: String(profile.id) };
+    const connection = await IntegrationConnection.findOneAndUpdate(
+      filter,
+      {
+        $set: {
+          services: ["github"],
+          account: { username: profile.login, displayName: profile.name || profile.login },
+          "tokens.accessToken": encrypt(tokenData.access_token),
+          scopes: String(tokenData.scope || "").split(",").filter(Boolean),
+          status: "connected",
+          connectedAt: new Date(),
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    if (!connection) throw new Error("Unable to save GitHub connection.");
+    return res.redirect(`${process.env.FRONTEND_URL}/?github=connected`);
+  } catch (error) {
+    console.error("GitHub OAuth callback:", error.response?.data || error.message);
+    return res.redirect(`${process.env.FRONTEND_URL}/?github=error`);
+  }
+};
+
+export const connectNotion = async (req, res) => {
+  try {
+    const clientId = process.env.NOTION_CLIENT_ID;
+    const redirectUri = process.env.NOTION_REDIRECT_URI;
+    if (!clientId || !redirectUri || !process.env.JWT_SECRET) {
+      return res.status(500).json({ success: false, message: "Notion OAuth environment variables are missing." });
+    }
+    const url = new URL("https://api.notion.com/v1/oauth/authorize");
+    url.searchParams.set("client_id", clientId);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("owner", "user");
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("state", createOAuthState(req.user._id, "notion-oauth"));
+    return res.status(200).json({ success: true, url: url.toString() });
+  } catch (error) {
+    console.error("Connect Notion:", error.message);
+    return res.status(500).json({ success: false, message: "Unable to connect Notion." });
+  }
+};
+
+export const notionCallback = async (req, res) => {
+  try {
+    const { code, state, error } = req.query;
+    if (error || typeof code !== "string" || typeof state !== "string") {
+      return res.redirect(`${process.env.FRONTEND_URL}/?notion=error`);
+    }
+    const userId = verifyOAuthState(state, "notion-oauth");
+    const credentials = Buffer.from(`${process.env.NOTION_CLIENT_ID}:${process.env.NOTION_CLIENT_SECRET}`).toString("base64");
+    const { data: tokenData } = await axios.post(
+      "https://api.notion.com/v1/oauth/token",
+      { grant_type: "authorization_code", code, redirect_uri: process.env.NOTION_REDIRECT_URI },
+      { headers: { Authorization: `Basic ${credentials}`, "Content-Type": "application/json" }, timeout: 15000 }
+    );
+    if (!tokenData.access_token || !tokenData.workspace_id) throw new Error("Notion did not return workspace credentials.");
+    const owner = tokenData.owner?.user;
+    await IntegrationConnection.findOneAndUpdate(
+      { userId, provider: "notion", providerAccountId: String(tokenData.workspace_id) },
+      {
+        $set: {
+          services: ["notion"],
+          account: { email: owner?.person?.email, displayName: tokenData.workspace_name || owner?.name || "Notion workspace" },
+          "tokens.accessToken": encrypt(tokenData.access_token),
+          scopes: ["search", "read"],
+          status: "connected",
+          connectedAt: new Date(),
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    return res.redirect(`${process.env.FRONTEND_URL}/?notion=connected`);
+  } catch (error) {
+    console.error("Notion OAuth callback:", error.response?.data || error.message);
+    return res.redirect(`${process.env.FRONTEND_URL}/?notion=error`);
+  }
+};
+
+const disconnectProvider = async (req, res, provider, label) => {
+  const result = await IntegrationConnection.deleteMany({ userId: req.user._id, provider });
+  if (!result.deletedCount) {
+    return res.status(404).json({ success: false, message: `${label} is not connected.` });
+  }
+  return res.status(200).json({ success: true, message: `${label} disconnected successfully.` });
+};
+
+export const disconnectGithub = async (req, res) => {
+  try { return await disconnectProvider(req, res, "github", "GitHub"); }
+  catch (error) { console.error("Disconnect GitHub:", error.message); return res.status(500).json({ success: false, message: "Unable to disconnect GitHub." }); }
+};
+
+export const disconnectNotion = async (req, res) => {
+  try { return await disconnectProvider(req, res, "notion", "Notion"); }
+  catch (error) { console.error("Disconnect Notion:", error.message); return res.status(500).json({ success: false, message: "Unable to disconnect Notion." }); }
 };
 
 

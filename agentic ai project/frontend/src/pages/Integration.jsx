@@ -8,6 +8,8 @@ import {
   Unplug,
 } from "lucide-react";
 import { FaInstagram } from "react-icons/fa";
+import { FaGithub } from "react-icons/fa";
+import { SiNotion } from "react-icons/si";
 import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
@@ -20,21 +22,20 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import api from "@/api";
-import IntegrationCapsules from "@/components/IntegrationCapsules";
 import { services as integrationServices } from "@/lib/integrations";
 
 const integrationList = [
   {
     id: "gmail",
     name: "Gmail",
-    description: "Send and manage emails through your AI agent.",
+    description: "Read, search, draft, and send email from chat or a saved assistant.",
     icon: Mail,
     provider: "google",
   },
   {
     id: "googleCalendar",
     name: "Google Calendar",
-    description: "Manage calendar events using your AI agent.",
+    description: "Review and manage calendar events from chat or a saved assistant.",
     icon: CalendarDays,
     provider: "google",
   },
@@ -45,6 +46,20 @@ const integrationList = [
     icon: FaInstagram,
     provider: "instagram",
   },
+  {
+    id: "github",
+    name: "GitHub",
+    description: "Review issues assigned to you across accessible repositories.",
+    icon: FaGithub,
+    provider: "github",
+  },
+  {
+    id: "notion",
+    name: "Notion",
+    description: "Search and read pages shared with your connected workspace.",
+    icon: SiNotion,
+    provider: "notion",
+  },
 ];
 
 export default function Integrations() {
@@ -52,15 +67,26 @@ export default function Integrations() {
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(null);
   const [disconnecting, setDisconnecting] = useState(null);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [error, setError] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get("error") || params.get("github") === "error" || params.get("notion") === "error"
+      ? "Account connection failed. Please try again."
+      : "";
+  });
+  const [success, setSuccess] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("google") === "connected") return "Google account connected successfully.";
+    if (params.get("instagram") === "connected") return "Instagram account connected successfully.";
+    if (params.get("github") === "connected") return "GitHub account connected successfully.";
+    if (params.get("notion") === "connected") return "Notion workspace connected successfully.";
+    return "";
+  });
 
   const fetchIntegrations = useCallback(async () => {
     try {
-      setError("");
-
       const { data } = await api.get("/api/integrations");
 
+      setError("");
       setIntegrations(data.integrations || {});
     } catch (err) {
       setError(
@@ -73,26 +99,34 @@ export default function Integrations() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     const params = new URLSearchParams(window.location.search);
 
     const googleStatus = params.get("google");
     const instagramStatus = params.get("instagram");
+    const githubStatus = params.get("github");
+    const notionStatus = params.get("notion");
     const oauthError = params.get("error");
 
-    if (googleStatus === "connected") {
-      setSuccess("Google account connected successfully.");
-    } else if (instagramStatus === "connected") {
-      setSuccess("Instagram account connected successfully.");
-    } else if (oauthError) {
-      setError("Account connection failed. Please try again.");
-    }
-
-    if (googleStatus || instagramStatus || oauthError) {
+    if (googleStatus || instagramStatus || githubStatus || notionStatus || oauthError) {
       window.history.replaceState({}, "", window.location.pathname);
     }
 
-    fetchIntegrations();
-  }, [fetchIntegrations]);
+    api.get("/api/integrations")
+      .then(({ data }) => {
+        if (!active) return;
+        setError("");
+        setIntegrations(data.integrations || {});
+      })
+      .catch((err) => {
+        if (active) setError(err.response?.data?.message || "Failed to load integrations. Please try again.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => { active = false; };
+  }, []);
 
   const handleConnect = async (id) => {
     try {
@@ -122,6 +156,13 @@ export default function Integrations() {
           throw new Error("Instagram authorization URL not received.");
         }
 
+        window.location.assign(data.url);
+        return;
+      }
+
+      if (id === "github" || id === "notion") {
+        const { data } = await api.get(`/api/integrations/${id}/connect`);
+        if (!data.success || !data.url) throw new Error(`${integrationList.find((item) => item.id === id)?.name} authorization URL not received.`);
         window.location.assign(data.url);
         return;
       }
@@ -156,6 +197,8 @@ export default function Integrations() {
         await api.post("/api/integrations/google/disconnect");
       } else if (integration.provider === "instagram") {
         await api.post("/api/integrations/instagram/disconnect");
+      } else if (integration.provider === "github" || integration.provider === "notion") {
+        await api.post(`/api/integrations/${integration.provider}/disconnect`);
       }
 
       setSuccess(`${integration.name} disconnected successfully.`);
@@ -178,7 +221,7 @@ export default function Integrations() {
         <Link to="/" className="inline-flex min-h-10 items-center gap-1.5 text-xs text-[#89513f] hover:text-[#352d28]"><ArrowLeft size={14} />Back to chat</Link>
         <div className="space-y-2">
           <h1 className="text-3xl font-semibold tracking-[-0.04em]">Connected services</h1>
-          <p className="max-w-xl text-sm leading-6 text-[#706258]">Give your agents access to the tools you already use. Connect in one step, then choose capabilities when you create an agent.</p>
+          <p className="max-w-xl text-sm leading-6 text-[#706258]">Connect a service once, then choose when AInode can use it in chat. Saved assistants can keep their own default capabilities.</p>
         </div>
 
         <Separator className="bg-[#eee5db]" />
@@ -298,13 +341,12 @@ export default function Integrations() {
         </p>
 
         <section className="space-y-5 border-t border-[#e5d9cd] pt-7">
-          <div><h2 className="text-lg font-semibold tracking-tight">Explore the AInode ecosystem</h2><p className="mt-1 text-sm text-[#706258]">More services are on the way. Upcoming services are clearly marked and cannot be connected yet.</p></div>
-          <IntegrationCapsules />
-          {Object.entries(integrationServices.reduce((groups, service) => { (groups[service.group] ||= []).push(service); return groups; }, {})).map(([group, items]) => (
+          <div><h2 className="text-lg font-semibold tracking-tight">More services are on the way</h2><p className="mt-1 text-sm text-[#706258]">Browse planned integrations by category. They’ll appear in chat after connection support is available.</p></div>
+          {Object.entries(integrationServices.filter((service) => !service.provider).reduce((groups, service) => { (groups[service.group] ||= []).push(service); return groups; }, {})).map(([group, items]) => (
             <div key={group} className="grid gap-3 border-t border-[#202a27] pt-4 sm:grid-cols-[140px_1fr]">
               <h3 className="pt-2 text-xs font-medium text-[#665a51]">{group}</h3>
               <div className="flex flex-wrap gap-2">{items.map((service) => {
-                const active = ["gmail", "googleCalendar", "instagram"].includes(service.id);
+                const active = Boolean(service.provider);
                 return <div key={service.id} className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${active ? "border-[#e5cfc2] bg-[#f7eee7] text-[#dce9e3]" : "border-[#e5d9cd] bg-[#fffdfa] text-[#665a51]"}`}><span className="grid size-5 place-items-center rounded bg-[#f1e9df] font-semibold" style={{ color: service.color }}>{service.mark}</span><span>{service.name}</span><span className={`text-[10px] ${active ? "text-[#a35e49]" : "text-[#76695f]"}`}>{active ? "Available" : "Upcoming"}</span></div>;
               })}</div>
             </div>

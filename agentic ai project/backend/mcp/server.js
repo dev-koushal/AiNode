@@ -104,6 +104,20 @@ async function getGoogleOAuthClient(userId, requiredService) {
   return oauthClient;
 }
 
+async function getServiceAccessToken(userId, provider, requiredService) {
+  await connectDatabase();
+  const connection = await IntegrationConnection.findOne({
+    userId,
+    provider,
+    status: "connected",
+    services: requiredService,
+  }).select("+tokens.accessToken");
+  if (!connection?.tokens?.accessToken) {
+    throw new Error(`${provider} is not connected or its access token is unavailable.`);
+  }
+  return decrypt(connection.tokens.accessToken);
+}
+
 // ---------------------------------------------
 // HELPER: MCP ERROR RESPONSE
 // ---------------------------------------------
@@ -118,6 +132,37 @@ function errorResponse(message) {
       },
     ],
   };
+}
+
+function getGmailSendFailureMessage(error) {
+  const message = String(error?.message || "").toLowerCase();
+  const reason = [
+    error?.response?.data?.error?.status,
+    ...(error?.response?.data?.error?.errors || []).map((item) => item.reason),
+    error?.code,
+  ].filter(Boolean).join(" ").toLowerCase();
+  const status = Number(error?.response?.status || error?.status);
+
+  if (message.includes("refresh token is unavailable")) {
+    return "Gmail is connected, but its refresh token is missing. Disconnect Gmail, reconnect it, and approve the requested Gmail permissions. The email was not sent.";
+  }
+  if (message.includes("google oauth environment variables are missing")) {
+    return "Email sending is not configured on the server. Set the Google OAuth client ID, client secret, and redirect URI, then restart the backend. The email was not sent.";
+  }
+  if (reason === "invalid_grant" || message.includes("invalid_grant") || status === 401) {
+    return "Google rejected the saved Gmail authorization. Disconnect Gmail and connect it again, then approve the requested permissions. The email was not sent.";
+  }
+  if (
+    status === 403 &&
+    (reason.includes("insufficient") || message.includes("insufficient permission") || message.includes("insufficient authentication"))
+  ) {
+    return "The connected Google account has not granted Gmail send permission. Disconnect Gmail, reconnect it, and approve the Gmail permissions. The email was not sent.";
+  }
+  if (status === 403 && (reason.includes("accessnotconfigured") || message.includes("gmail api has not been used"))) {
+    return "Gmail API is not enabled for this app's Google Cloud project. Enable the Gmail API and try again. The email was not sent.";
+  }
+
+  return "Gmail could not send the email. Check the backend log for the Google API error, reconnect Gmail if its authorization has expired, and try again. The email was not sent.";
 }
 
 // ---------------------------------------------
@@ -285,11 +330,16 @@ server.registerTool(
         ],
       };
     } catch (error) {
-      console.error("send_email failed:", error.message);
+      console.error("send_email failed:", {
+        message: error.message,
+        status: error?.response?.status || error?.status,
+        code: error?.code,
+        reason:
+          error?.response?.data?.error?.status ||
+          error?.response?.data?.error?.errors?.[0]?.reason,
+      });
 
-      return errorResponse(
-        "Unable to send the email. Check the Gmail connection and server logs."
-      );
+      return errorResponse(getGmailSendFailureMessage(error));
     }
   }
 );
@@ -760,6 +810,136 @@ modify emails, and does not require approval.
       return errorResponse(
         "Unable to read this email. Check the Gmail connection, message ID, read permissions, and server logs."
       );
+    }
+  }
+);
+
+// ---------------------------------------------
+// TOOL: LIST ASSIGNED GITHUB ISSUES
+// ---------------------------------------------
+
+server.registerTool(
+  "list_github_issues",
+  {
+    description: "List open issues assigned to the authenticated GitHub user. This is read-only.",
+    inputSchema: z.object({
+      authToken: z.string().min(1),
+      state: z.enum(["open", "closed", "all"]).default("open"),
+      maxResults: z.number().int().min(1).max(50).default(20),
+    }),
+  },
+  async ({ authToken, state, maxResults }) => {
+    try {
+      const userId = verifyBackendToken(authToken);
+      const accessToken = await getServiceAccessToken(userId, "github", "github");
+      const { data } = await axios.get("https://api.github.com/issues", {
+        params: { filter: "assigned", state, per_page: maxResults },
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
+        timeout: 15000,
+      });
+      const issues = data.map((issue) => ({
+        number: issue.number,
+        title: issue.title,
+        state: issue.state,
+        repository: issue.repository_url?.split("/").slice(-2).join("/"),
+        url: issue.html_url,
+        assignee: issue.assignee?.login || null,
+        updatedAt: issue.updated_at,
+        labels: (issue.labels || []).map((label) => label.name),
+      }));
+      return { content: [{ type: "text", text: JSON.stringify({ success: true, count: issues.length, issues }) }] };
+    } catch (error) {
+      console.error("list_github_issues failed:", error.response?.data || error.message);
+      return errorResponse("Unable to retrieve GitHub issues. Check the GitHub connection and repository permissions.");
+    }
+  }
+);
+
+// ---------------------------------------------
+// TOOLS: SEARCH AND READ NOTION PAGES
+// ---------------------------------------------
+
+const notionHeaders = (accessToken) => ({
+  Authorization: `Bearer ${accessToken}`,
+  "Notion-Version": "2022-06-28",
+  "Content-Type": "application/json",
+});
+
+const notionBlockText = (block) => {
+  const value = block[block.type];
+  const richText = value?.rich_text || value?.title || [];
+  return richText.map((item) => item.plain_text || item.text?.content || "").join("");
+};
+
+const readNotionBlocks = async (accessToken, blockId, depth = 0) => {
+  const { data } = await axios.get(`https://api.notion.com/v1/blocks/${blockId}/children`, {
+    params: { page_size: 100 },
+    headers: notionHeaders(accessToken),
+    timeout: 15000,
+  });
+  const blocks = [];
+  for (const block of data.results || []) {
+    const text = notionBlockText(block);
+    if (text) blocks.push({ type: block.type, text });
+    if (block.has_children && depth < 2) {
+      blocks.push(...await readNotionBlocks(accessToken, block.id, depth + 1));
+    }
+  }
+  return blocks;
+};
+
+server.registerTool(
+  "search_notion",
+  {
+    description: "Search pages in the authenticated user's connected Notion workspace. Returns page IDs, titles, and URLs. Read-only.",
+    inputSchema: z.object({ authToken: z.string().min(1), query: z.string().trim().min(1).max(200), maxResults: z.number().int().min(1).max(20).default(10) }),
+  },
+  async ({ authToken, query, maxResults }) => {
+    try {
+      const userId = verifyBackendToken(authToken);
+      const accessToken = await getServiceAccessToken(userId, "notion", "notion");
+      const { data } = await axios.post("https://api.notion.com/v1/search", {
+        query,
+        page_size: maxResults,
+        filter: { property: "object", value: "page" },
+      }, { headers: notionHeaders(accessToken), timeout: 15000 });
+      const pages = (data.results || []).map((page) => ({
+        pageId: page.id,
+        title: page.properties?.title?.title?.map((part) => part.plain_text).join("") ||
+          page.properties?.Name?.title?.map((part) => part.plain_text).join("") ||
+          page.title?.map((part) => part.plain_text).join("") || "Untitled page",
+        url: page.url,
+        lastEditedTime: page.last_edited_time,
+      }));
+      return { content: [{ type: "text", text: JSON.stringify({ success: true, count: pages.length, pages }) }] };
+    } catch (error) {
+      console.error("search_notion failed:", error.response?.data || error.message);
+      return errorResponse("Unable to search Notion. Check the connection and confirm the pages are shared with the integration.");
+    }
+  }
+);
+
+server.registerTool(
+  "read_notion_page",
+  {
+    description: "Read the text blocks from a Notion page returned by search_notion. Read-only.",
+    inputSchema: z.object({ authToken: z.string().min(1), pageId: z.string().trim().min(1) }),
+  },
+  async ({ authToken, pageId }) => {
+    try {
+      const userId = verifyBackendToken(authToken);
+      const accessToken = await getServiceAccessToken(userId, "notion", "notion");
+      const [pageResponse, blocks] = await Promise.all([
+        axios.get(`https://api.notion.com/v1/pages/${pageId}`, { headers: notionHeaders(accessToken), timeout: 15000 }),
+        readNotionBlocks(accessToken, pageId),
+      ]);
+      const page = pageResponse.data;
+      const title = page.properties?.title?.title?.map((part) => part.plain_text).join("") ||
+        page.properties?.Name?.title?.map((part) => part.plain_text).join("") || "Notion page";
+      return { content: [{ type: "text", text: JSON.stringify({ success: true, page: { pageId, title, url: page.url, blocks } }) }] };
+    } catch (error) {
+      console.error("read_notion_page failed:", error.response?.data || error.message);
+      return errorResponse("Unable to read this Notion page. Check that it is shared with the connected integration.");
     }
   }
 );

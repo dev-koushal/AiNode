@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 
 import { fetchAgentsApi } from "@/features/agents/agentApi";
-import { sendMessageApi, agentChat, approveEmailApi } from "@/features/chat";
+import { sendMessageApi, agentChat, approveEmailApi, approveChatActionApi } from "@/features/chat";
 import { logoutApi } from "@/features/auth.js";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,9 +17,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useDispatch, useSelector } from "react-redux";
 import { clearUser } from "@/redux/userSlice";
-import IntegrationCapsules from "@/components/IntegrationCapsules";
 import BrandLogo from "@/components/BrandLogo";
 import ChatMessage from "@/components/chat/ChatMessage";
+import ConnectedServiceSelector from "@/components/chat/ConnectedServiceSelector";
+import api from "@/api";
 
 const hideScrollbar =
   "[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
@@ -53,6 +54,17 @@ function normalizeAssistantReply(reply) {
   }
 }
 
+function servicesForAgent(agent, connectedServiceIds = []) {
+  const tools = new Set(agent?.tools || []);
+  return [
+    ...(tools.has("gmail.read") || tools.has("gmail.send") ? ["gmail"] : []),
+    ...(tools.has("event.read") || tools.has("event.schedule") ? ["googleCalendar"] : []),
+    ...(tools.has("post.instagram") ? ["instagram"] : []),
+    ...(tools.has("github.issue.read") ? ["github"] : []),
+    ...(tools.has("notion.search") || tools.has("notion.read") ? ["notion"] : []),
+  ].filter((serviceId) => connectedServiceIds.includes(serviceId));
+}
+
 export default function Home() {
   const navigate = useNavigate();
   const dispatch = useDispatch();
@@ -62,6 +74,10 @@ export default function Home() {
   const [prompt, setPrompt] = useState("");
   const [agents, setAgents] = useState([]);
   const [selectedAgent, setSelectedAgent] = useState(null);
+  const [connectedServiceIds, setConnectedServiceIds] = useState([]);
+  const [selectedServiceIds, setSelectedServiceIds] = useState([]);
+  const [capabilitySelectionTouched, setCapabilitySelectionTouched] = useState(false);
+  const [integrationsLoading, setIntegrationsLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [agentsError, setAgentsError] = useState("");
   const [messages, setMessages] = useState([]);
@@ -115,8 +131,25 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (agents.length && !selectedAgent) setSelectedAgent(agents[0]);
-  }, [agents, selectedAgent]);
+    let active = true;
+    api.get("/api/integrations")
+      .then(({ data }) => {
+        if (!active) return;
+        const integrationState = data.integrations || {};
+        setConnectedServiceIds(
+          ["gmail", "googleCalendar", "instagram"].filter(
+            (serviceId) => integrationState[serviceId]?.connected
+          )
+        );
+      })
+      .catch(() => {
+        if (active) setConnectedServiceIds([]);
+      })
+      .finally(() => {
+        if (active) setIntegrationsLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -196,13 +229,14 @@ export default function Home() {
     }
   };
 
-  const createApprovalFromResponse = (response, fallbackAgentId, fallbackThreadId) => {
+  const createApprovalFromResponse = (response, fallbackAgentId, fallbackThreadId, selectedServices) => {
     const approvalData = getInterrupt(response);
     if (!approvalData) return false;
 
     const common = {
       agentId: fallbackAgentId,
       threadId: response?.threadId ?? fallbackThreadId,
+      selectedServices,
     };
 
     if (approvalData.type === "email_approval" && approvalData.email) {
@@ -306,16 +340,19 @@ export default function Home() {
       if (textareaRef.current) textareaRef.current.style.height = "auto";
 
       const agentId = selectedAgent?._id ?? selectedAgent?.id;
+      const selectedServices = selectedAgent && !capabilitySelectionTouched
+        ? undefined
+        : selectedServiceIds;
       const response = selectedAgent
-        ? await agentChat({ message, threadId, agentId })
-        : await sendMessageApi({ message, threadId });
+        ? await agentChat({ message, threadId, agentId, selectedServices })
+        : await sendMessageApi({ message, threadId, selectedServices: selectedServiceIds });
 
       const resolvedThreadId = response?.threadId ?? threadId;
       if (resolvedThreadId) setThreadId(resolvedThreadId);
 
       if (
         (response?.requiresApproval || response?.interrupted) &&
-        createApprovalFromResponse(response, agentId, resolvedThreadId)
+        createApprovalFromResponse(response, agentId, resolvedThreadId, selectedServices)
       ) {
         clearSelectedImage();
         return;
@@ -340,7 +377,7 @@ export default function Home() {
   // Backend must resume the same LangGraph thread with Command({ resume: { approved } }).
   const handleApproval = async (approved) => {
     if (!pendingApproval || approvalLoading) return;
-    if (!pendingApproval.agentId || !pendingApproval.threadId) {
+    if (!pendingApproval.threadId || (selectedAgent && !pendingApproval.agentId)) {
       setChatError("Approval details are missing. Please start a new conversation.");
       return;
     }
@@ -348,18 +385,26 @@ export default function Home() {
     setApprovalLoading(true);
     setChatError("");
     try {
-      const response = await approveEmailApi({
-        agentId: pendingApproval.agentId,
-        threadId: pendingApproval.threadId,
-        approved,
-      });
+      const response = pendingApproval.agentId
+        ? await approveEmailApi({
+            agentId: pendingApproval.agentId,
+            threadId: pendingApproval.threadId,
+            approved,
+            selectedServices: pendingApproval.selectedServices,
+          })
+        : await approveChatActionApi({
+            threadId: pendingApproval.threadId,
+            approved,
+            selectedServices: pendingApproval.selectedServices || [],
+          });
 
       if (
         (response?.requiresApproval || response?.interrupted) &&
         createApprovalFromResponse(
           response,
           pendingApproval.agentId,
-          response?.threadId ?? pendingApproval.threadId
+          response?.threadId ?? pendingApproval.threadId,
+          pendingApproval.selectedServices
         )
       ) {
         return;
@@ -393,6 +438,8 @@ export default function Home() {
     setMessages([]);
     setThreadId(null);
     setPrompt("");
+    setSelectedServiceIds(servicesForAgent(selectedAgent, connectedServiceIds));
+    setCapabilitySelectionTouched(false);
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     setChatError("");
     clearSelectedImage();
@@ -415,6 +462,31 @@ export default function Home() {
 
   const firstName = currentUser?.name?.split(" ")[0] || "there";
   const isBusy = chatLoading || approvalLoading || logoutLoading || imageUploading;
+  const effectiveSelectedServiceIds = selectedAgent && !capabilitySelectionTouched
+    ? servicesForAgent(selectedAgent, connectedServiceIds)
+    : selectedServiceIds;
+  const toggleService = (serviceId) => {
+    setCapabilitySelectionTouched(true);
+    setSelectedServiceIds((current) => {
+      const base = selectedAgent && !capabilitySelectionTouched
+        ? servicesForAgent(selectedAgent, connectedServiceIds)
+        : current;
+      return base.includes(serviceId)
+        ? base.filter((id) => id !== serviceId)
+        : [...base, serviceId];
+    });
+  };
+  const chooseAgent = (agent) => {
+    setSelectedAgent(agent);
+    setSelectedServiceIds(servicesForAgent(agent, connectedServiceIds));
+    setCapabilitySelectionTouched(false);
+    setMessages([]);
+    setThreadId(null);
+    setPendingApproval(null);
+    setPrompt("");
+    setChatError("");
+    clearSelectedImage();
+  };
 
   const renderApprovalDetails = () => {
     if (!pendingApproval) return null;
@@ -457,6 +529,7 @@ export default function Home() {
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-[#f7f3ed] text-[#352d28]">
+      <a href="#chat-main" className="sr-only z-50 rounded-lg bg-[#fffdfa] px-4 py-2 text-sm text-[#352d28] focus:not-sr-only focus:absolute focus:left-4 focus:top-3 focus:ring-2 focus:ring-[#a35e49]">Skip to chat</a>
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         <header className="z-30 flex h-16 shrink-0 items-center justify-between border-b border-[#e8dfd5] bg-[#fbf8f3]/90 px-4 sm:px-8">
           <Link to="/" className="flex items-center gap-2.5">
@@ -519,7 +592,7 @@ export default function Home() {
           </div>
         </header>
 
-        <main className={`flex min-h-0 flex-1 flex-col ${messages.length === 0 ? "justify-center" : ""}`}>
+        <main id="chat-main" className={`flex min-h-0 flex-1 flex-col ${messages.length === 0 ? "justify-center" : ""}`}>
           <section className={`flex min-h-0 flex-1 flex-col ${messages.length === 0 ? "flex-none" : ""}`}>
             <div className={`min-h-0 flex-1 overflow-y-auto ${messages.length === 0 ? "flex-none overflow-visible" : ""} ${hideScrollbar}`}>
               <div className={`mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7 ${messages.length === 0 ? "min-h-0" : "min-h-full"}`}>
@@ -527,8 +600,8 @@ export default function Home() {
                   <div className="home-hero flex flex-1 flex-col items-center justify-start pt-2 text-center sm:pt-5">
                     <BrandLogo className="mb-4 h-auto w-[88px] sm:w-[100px]" />
                     <p className="text-[13px] text-[#806c60]">Good to see you, {firstName}</p>
-                    <h1 className="mt-2 max-w-2xl font-[Georgia,serif] text-[clamp(2.25rem,5vw,3.65rem)] font-normal leading-[1.08] tracking-[-0.045em] text-[#352d28]">What should your agent do?</h1>
-                    <p className="mt-3 max-w-md text-[13px] leading-6 text-[#74665c]">One clear instruction is all it takes to get started.</p>
+                    <h1 className="mt-2 max-w-2xl text-balance font-[Georgia,serif] text-[clamp(2.25rem,5vw,3.65rem)] font-normal leading-[1.08] tracking-[-0.045em] text-[#352d28]">What would you like AInode to do?</h1>
+                    <p className="mt-3 max-w-md text-[13px] leading-6 text-[#74665c]">Ask anything, or choose connected tools for a task.</p>
                   </div>
                 )}
 
@@ -543,8 +616,8 @@ export default function Home() {
                         {pendingApproval.type === "calendar" ? <CalendarDays className="size-5 text-[#a35e49]" /> : pendingApproval.type === "instagram" ? <ImagePlus className="size-5 text-pink-400" /> : <Mail className="size-5 text-amber-400" />}
                       </div>
                       <div>
-                        <h3 className="text-sm font-semibold">{pendingApproval.type === "calendar" ? "Calendar Approval Required" : pendingApproval.type === "instagram" ? "Instagram Publish Approval" : "Email Approval Required"}</h3>
-                        <p className="text-xs text-[#706258]">{pendingApproval.type === "instagram" ? "Review the image and caption before publishing." : pendingApproval.type === "calendar" ? "Review the event before creating it." : "Review the email before sending."}</p>
+                        <h3 className="text-sm font-semibold">{pendingApproval.type === "calendar" ? "Review calendar event" : pendingApproval.type === "instagram" ? "Review Instagram post" : "Ready to send"}</h3>
+                        <p className="text-xs text-[#706258]">{pendingApproval.type === "instagram" ? "Review the image and caption before publishing." : pendingApproval.type === "calendar" ? "Review the event before creating it." : "Check the recipient, subject, and message before sending."}</p>
                       </div>
                     </div>
                     {renderApprovalDetails()}
@@ -556,7 +629,7 @@ export default function Home() {
                 )}
 
                 {chatLoading && <div className="flex items-center gap-3"><BrandLogo className="h-auto w-[76px] animate-pulse" alt="AInode is working" /><div className="text-sm text-[#706258]">{imageUploading ? "Uploading image to Cloudinary..." : "AInode is thinking..."}</div></div>}
-                {(chatError || agentsError) && <div className="rounded-xl border border-red-500/20 bg-red-500/[0.08] px-4 py-3 text-sm text-red-300">{chatError || agentsError}</div>}
+                {(chatError || agentsError) && <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.08] px-4 py-3 text-sm text-red-300">{chatError || agentsError}</div>}
               </div>
             </div>
 
@@ -584,14 +657,15 @@ export default function Home() {
                   <div className="flex min-w-0 items-center gap-2">
                     <Button type="button" variant="ghost" aria-label="Attach image" title="Attach image" disabled={isBusy || Boolean(pendingApproval)} onClick={() => fileInputRef.current?.click()} className="size-8 rounded-lg text-[#5f5148] hover:bg-[#eee5db] hover:text-[#352d28]"><ImagePlus size={17} /></Button>
                     <DropdownMenu>
-                      <DropdownMenuTrigger asChild><Button type="button" variant="ghost" disabled={isBusy || Boolean(pendingApproval)} className="h-8 max-w-48 gap-2 rounded-lg border border-[#e5d9cd] bg-[#f4eee6] px-2.5 text-xs text-[#5f5148] hover:bg-[#eee5db] hover:text-[#352d28]"><Bot size={14} className="shrink-0" /><span className="truncate">{loading ? "Loading agents..." : selectedAgent?.name || "Select agent"}</span><ChevronDown size={12} /></Button></DropdownMenuTrigger>
+                      <DropdownMenuTrigger asChild><Button type="button" variant="ghost" disabled={isBusy || Boolean(pendingApproval)} className="h-8 max-w-48 gap-2 rounded-lg border border-[#e5d9cd] bg-[#f4eee6] px-2.5 text-xs text-[#5f5148] hover:bg-[#eee5db] hover:text-[#352d28]"><Bot size={14} className="shrink-0" /><span className="truncate">{loading ? "Loading agents..." : selectedAgent?.name || "General assistant"}</span><ChevronDown size={12} /></Button></DropdownMenuTrigger>
                       <DropdownMenuContent align="start" side="top" className={`mb-2 w-60 ${menuContent}`}>
                         {loading && <DropdownMenuItem disabled className={menuItem}>Loading agents...</DropdownMenuItem>}
-                        {!loading && !agents.length && <DropdownMenuItem disabled className={menuItem}>No agents found</DropdownMenuItem>}
+                        {!loading && <DropdownMenuItem onClick={() => chooseAgent(null)} className={`cursor-pointer gap-2 ${menuItem}`}><Bot size={15} className="shrink-0 text-[#a35e49]" /><span>General assistant</span>{!selectedAgent && <Check size={13} className="ml-auto text-[#a35e49]" />}</DropdownMenuItem>}
+                        {!loading && !agents.length && <DropdownMenuItem disabled className={menuItem}>No saved agents yet</DropdownMenuItem>}
                         {agents.map((agent) => {
                           const id = String(agent._id ?? agent.id);
                           const selectedId = String(selectedAgent?._id ?? selectedAgent?.id ?? "");
-                          return <DropdownMenuItem key={id} onClick={() => { setSelectedAgent(agent); setMessages([]); setThreadId(null); setPendingApproval(null); setPrompt(""); setChatError(""); clearSelectedImage(); }} className={`cursor-pointer gap-2 ${menuItem}`}><Bot size={15} className="shrink-0 text-[#a35e49]" /><span className="truncate">{agent.name}</span>{selectedId === id && <Check size={13} className="ml-auto text-[#72618f]" />}</DropdownMenuItem>;
+                          return <DropdownMenuItem key={id} onClick={() => chooseAgent(agent)} className={`cursor-pointer gap-2 ${menuItem}`}><Bot size={15} className="shrink-0 text-[#a35e49]" /><span className="truncate">{agent.name}</span>{selectedId === id && <Check size={13} className="ml-auto text-[#a35e49]" />}</DropdownMenuItem>;
                         })}
                         <DropdownMenuSeparator className={menuSeparator} />
                         <DropdownMenuItem asChild className={menuItem}><Link to="/agents/new" className="flex items-center gap-2"><Plus size={15} />Create new agent</Link></DropdownMenuItem>
@@ -605,6 +679,15 @@ export default function Home() {
                   </div>
                 </div>
               </form>
+              <div className="mx-auto w-full max-w-3xl">
+                <ConnectedServiceSelector
+                  connectedServiceIds={connectedServiceIds}
+                  selectedServiceIds={effectiveSelectedServiceIds}
+                  onToggle={toggleService}
+                  disabled={isBusy || Boolean(pendingApproval)}
+                  loading={integrationsLoading}
+                />
+              </div>
               <p className="mx-auto mt-2 w-full max-w-3xl text-center text-[10px] text-[#76695f]">AInode can make mistakes. Verify important information.</p>
             </div>
           </section>

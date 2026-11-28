@@ -35,8 +35,13 @@ const availableTools = [
   },
   {
     id: "event.schedule",
-    name: "schedule events",
-    description: "Schdule Events On Google Calender",
+    name: "Create calendar events",
+    description: "Schedule events in Google Calendar",
+  },
+  {
+    id: "event.read",
+    name: "Read calendar events",
+    description: "Find and review events in Google Calendar",
   },
   {
     id: "image.analyze",
@@ -47,6 +52,21 @@ const availableTools = [
     id: "post.instagram",
     name: "Post on Instagram",
     description: "publish Post on Instagram",
+  },
+  {
+    id: "github.issue.read",
+    name: "Review GitHub issues",
+    description: "Read open issues assigned to you",
+  },
+  {
+    id: "notion.search",
+    name: "Search Notion",
+    description: "Find pages in connected workspaces",
+  },
+  {
+    id: "notion.read",
+    name: "Read Notion pages",
+    description: "Read page content returned by search",
   },
 ];
 
@@ -151,11 +171,11 @@ const handleSubmit = async (event) => {
             </div>
 
             <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-              Create an agent
+              Create a specialized assistant
             </h1>
 
             <p className="mt-2 text-sm text-[#76695f]">
-              Configure your AI agent and define what it can do.
+              Save a reusable assistant with its own instructions and default capabilities. For one-off tasks, use general chat and select tools there.
             </p>
           </div>
 
@@ -260,11 +280,11 @@ const handleSubmit = async (event) => {
             <section>
               <div className="mb-3">
                 <h2 className="text-xs font-medium text-[#5f5148]">
-                  Tools
+                  Default capabilities
                 </h2>
 
                 <p className="mt-1 text-xs text-[#76695f]">
-                  Select the capabilities available to your agent.
+                  Choose the services and actions this assistant should keep ready.
                 </p>
               </div>
 
