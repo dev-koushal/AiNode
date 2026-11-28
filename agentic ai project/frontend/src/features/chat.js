@@ -22,22 +22,24 @@ export const agentChat = async ({ message, threadId, agentId, selectedServices }
 };
 
 // Approve or reject an email
-export const approveEmailApi = async ({ agentId, threadId, approved, selectedServices }) => {
+export const approveEmailApi = async ({ agentId, threadId, approved, selectedServices, email }) => {
   const response = await api.post("/api/agent-chat/approve-email", {
     agentId,
     threadId,
     approved,
+    ...(email ? { email } : {}),
     ...(selectedServices !== undefined ? { selectedServices } : {}),
   });
 
   return response.data.data;
 };
 
-export const approveChatActionApi = async ({ threadId, approved, selectedServices = [] }) => {
+export const approveChatActionApi = async ({ threadId, approved, selectedServices = [], email }) => {
   const response = await api.post("/api/chat/approve", {
     threadId,
     approved,
     selectedServices,
+    ...(email ? { email } : {}),
   });
 
   return response.data.data;

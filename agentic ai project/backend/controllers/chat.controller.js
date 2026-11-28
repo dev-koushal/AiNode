@@ -91,6 +91,7 @@ export const approveChatAction = async (req, res) => {
       userId: req.user._id,
       approved,
       selectedServices,
+      email: req.body.email,
     });
 
     if (result.interrupted) {

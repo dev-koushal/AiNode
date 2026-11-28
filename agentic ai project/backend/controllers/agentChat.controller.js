@@ -202,6 +202,7 @@ export const approveEmail = async (req, res) => {
       userId,
       approved,
       selectedServices,
+      email: req.body.email,
     });
 
     if (result.interrupted) {

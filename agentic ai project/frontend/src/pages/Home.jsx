@@ -86,6 +86,7 @@ export default function Home() {
   const [chatError, setChatError] = useState("");
   const [logoutLoading, setLogoutLoading] = useState(false);
   const [pendingApproval, setPendingApproval] = useState(null);
+  const [editingEmail, setEditingEmail] = useState(false);
   const [approvalLoading, setApprovalLoading] = useState(false);
 
   const [selectedImage, setSelectedImage] = useState(null);
@@ -240,6 +241,7 @@ export default function Home() {
     };
 
     if (approvalData.type === "email_approval" && approvalData.email) {
+      setEditingEmail(false);
       setPendingApproval({
         ...common,
         type: "email",
@@ -391,11 +393,13 @@ export default function Home() {
             threadId: pendingApproval.threadId,
             approved,
             selectedServices: pendingApproval.selectedServices,
+            email: pendingApproval.type === "email" ? pendingApproval.email : undefined,
           })
         : await approveChatActionApi({
             threadId: pendingApproval.threadId,
             approved,
             selectedServices: pendingApproval.selectedServices || [],
+            email: pendingApproval.type === "email" ? pendingApproval.email : undefined,
           });
 
       if (
@@ -411,6 +415,7 @@ export default function Home() {
       }
 
       setPendingApproval(null);
+      setEditingEmail(false);
       setMessages((previous) => [...previous, {
         role: "assistant",
         content: normalizeAssistantReply(
@@ -483,6 +488,7 @@ export default function Home() {
     setMessages([]);
     setThreadId(null);
     setPendingApproval(null);
+    setEditingEmail(false);
     setPrompt("");
     setChatError("");
     clearSelectedImage();
@@ -493,9 +499,9 @@ export default function Home() {
     if (pendingApproval.type === "email") {
       return (
         <div className="space-y-3 rounded-xl border border-[#e9dfd5] bg-[#f2ece5] p-3.5">
-          <div><p className="mb-1 text-xs text-[#76695f]">To</p><p className="break-all text-sm">{pendingApproval.email.to || "Not provided"}</p></div>
-          <div><p className="mb-1 text-xs text-[#76695f]">Subject</p><p className="text-sm">{pendingApproval.email.subject || "No subject"}</p></div>
-          <div><p className="mb-1 text-xs text-[#76695f]">Message</p><p className="whitespace-pre-wrap break-words text-sm text-[#5f5148]">{pendingApproval.email.body || "No message provided"}</p></div>
+          <label className="block text-xs text-[#76695f]">To<input type="email" required value={pendingApproval.email.to} readOnly={!editingEmail} disabled={approvalLoading} onChange={(event) => setPendingApproval((current) => ({ ...current, email: { ...current.email, to: event.target.value } }))} className="mt-1 w-full rounded-lg border border-[#e5d9cd] bg-[#fffdfa] px-3 py-2 text-sm text-[#352d28] outline-none read-only:bg-[#f7f3ee] focus:border-[#b8735e]" /></label>
+          <label className="block text-xs text-[#76695f]">Subject<input required value={pendingApproval.email.subject} readOnly={!editingEmail} disabled={approvalLoading} onChange={(event) => setPendingApproval((current) => ({ ...current, email: { ...current.email, subject: event.target.value } }))} className="mt-1 w-full rounded-lg border border-[#e5d9cd] bg-[#fffdfa] px-3 py-2 text-sm text-[#352d28] outline-none read-only:bg-[#f7f3ee] focus:border-[#b8735e]" /></label>
+          <label className="block text-xs text-[#76695f]">Message<textarea required rows={6} value={pendingApproval.email.body} readOnly={!editingEmail} disabled={approvalLoading} onChange={(event) => setPendingApproval((current) => ({ ...current, email: { ...current.email, body: event.target.value } }))} className="mt-1 w-full resize-y rounded-lg border border-[#e5d9cd] bg-[#fffdfa] px-3 py-2 text-sm leading-6 text-[#352d28] outline-none read-only:bg-[#f7f3ee] focus:border-[#b8735e]" /></label>
         </div>
       );
     }
@@ -622,6 +628,7 @@ export default function Home() {
                     </div>
                     {renderApprovalDetails()}
                     <div className="mt-4 flex justify-end gap-2">
+                      {pendingApproval.type === "email" && <Button type="button" variant="outline" disabled={approvalLoading} onClick={() => setEditingEmail((value) => !value)} className="rounded-xl border-[#e5d9cd] bg-transparent text-[#5f5148] hover:bg-[#eee5db]">{editingEmail ? "Done editing" : "Edit email"}</Button>}
                       <Button type="button" variant="outline" disabled={approvalLoading} onClick={() => handleApproval(false)} className="rounded-xl border-red-500/25 bg-transparent text-red-400 hover:bg-red-500/10 hover:text-red-300"><X className="mr-2 size-4" />{approvalLoading ? "Processing..." : "Reject"}</Button>
                       <Button type="button" disabled={approvalLoading} onClick={() => handleApproval(true)} className={whiteBtn}><Check className="mr-2 size-4" />{approvalLoading ? "Processing..." : pendingApproval.type === "calendar" ? "Approve & Create" : pendingApproval.type === "instagram" ? "Approve & Publish" : "Approve & Send"}</Button>
                     </div>

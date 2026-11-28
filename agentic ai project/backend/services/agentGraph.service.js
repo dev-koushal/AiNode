@@ -1075,6 +1075,29 @@ const blockInstagramPublishNode = async (state) => {
         };
       }
 
+      const editedEmail = decision?.email;
+      if (editedEmail && typeof editedEmail === "object") {
+        const editedTo = typeof editedEmail.to === "string" ? editedEmail.to.trim() : "";
+        const editedSubject = typeof editedEmail.subject === "string" ? editedEmail.subject.trim() : "";
+        const editedBody = typeof editedEmail.body === "string" ? editedEmail.body.trim() : "";
+        if (!z.string().email().safeParse(editedTo).success || !editedSubject || !editedBody) {
+          return { messages: [new ToolMessage({
+            tool_call_id: actionCall.id,
+            content: JSON.stringify({ success: false, message: "Email details are invalid. Update the recipient, subject, and message before approving." }),
+          })] };
+        }
+        const sourceMessage = state.messages[state.messages.length - 1];
+        return { messages: [new AIMessage({
+          id: sourceMessage.id,
+          content: sourceMessage.content ?? "",
+          tool_calls: toolCalls.map((call) => call.id === actionCall.id
+            ? { ...call, args: { ...call.args, to: editedTo, subject: editedSubject, body: editedBody } }
+            : call),
+          additional_kwargs: sourceMessage.additional_kwargs,
+          response_metadata: sourceMessage.response_metadata,
+        })] };
+      }
+
       // Continue to ToolNode only after approval.
       return {};
     }
@@ -1527,6 +1550,7 @@ export const resumeAgentGraph = async ({
   userId,
   approved,
   selectedServices,
+  email,
 }) => {
   if (!threadId) {
     throw new Error("threadId is required.");
@@ -1546,6 +1570,7 @@ export const resumeAgentGraph = async ({
     new Command({
       resume: {
         approved,
+        ...(email ? { email } : {}),
       },
     }),
     {
