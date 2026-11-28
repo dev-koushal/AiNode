@@ -287,7 +287,7 @@ function Agents() {
                   className={`mt-5 inline-flex h-10 items-center gap-2 ${whiteBtn}`}
                 >
                   <Link to="/agents/new">
-                    <Plus size={17} className="shrink-0" />
+                    <Plus size={17} className="shrink-0 inline mr-1" />
                     <span>Create agent</span>
                   </Link>
                 </Button>

@@ -77,6 +77,19 @@ export default function Home() {
   const [uploadedImage, setUploadedImage] = useState(null);
   const [imageUploading, setImageUploading] = useState(false);
   const [imageDescription, setImageDescription] = useState("");
+  const textareaRef = useRef(null);
+
+  const resizeComposer = (textarea = textareaRef.current) => {
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 176)}px`;
+    textarea.style.overflowY = textarea.scrollHeight > 176 ? "auto" : "hidden";
+  };
+
+  const handlePromptChange = (event) => {
+    setPrompt(event.target.value);
+    resizeComposer(event.target);
+  };
 
   useEffect(() => {
     let active = true;
@@ -290,6 +303,7 @@ export default function Home() {
         imageUrl: image?.secure_url || imagePreview || "",
       }]);
       setPrompt("");
+      if (textareaRef.current) textareaRef.current.style.height = "auto";
 
       const agentId = selectedAgent?._id ?? selectedAgent?.id;
       const response = selectedAgent
@@ -379,6 +393,7 @@ export default function Home() {
     setMessages([]);
     setThreadId(null);
     setPrompt("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
     setChatError("");
     clearSelectedImage();
   };
@@ -510,7 +525,7 @@ export default function Home() {
               <div className={`mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-5 sm:px-8 sm:py-7 ${messages.length === 0 ? "min-h-0" : "min-h-full"}`}>
                 {messages.length === 0 && (
                   <div className="home-hero flex flex-1 flex-col items-center justify-start pt-2 text-center sm:pt-5">
-                    <BrandLogo className="mb-4 h-auto w-[108px] sm:w-[124px]" />
+                    <BrandLogo className="mb-4 h-auto w-[88px] sm:w-[100px]" />
                     <p className="text-[13px] text-[#806c60]">Good to see you, {firstName}</p>
                     <h1 className="mt-2 max-w-2xl font-[Georgia,serif] text-[clamp(2.25rem,5vw,3.65rem)] font-normal leading-[1.08] tracking-[-0.045em] text-[#352d28]">What should your agent do?</h1>
                     <p className="mt-3 max-w-md text-[13px] leading-6 text-[#74665c]">One clear instruction is all it takes to get started.</p>
@@ -546,7 +561,7 @@ export default function Home() {
             </div>
 
             <div className="z-20 w-full shrink-0 px-3 pb-3 pt-2 sm:px-5 sm:pb-4">
-              <form onSubmit={handleSubmit} className="composer-arrive mx-auto w-full max-w-3xl rounded-[16px] border border-[#e1d4c8] bg-[#fffdfa] p-3 shadow-[0_10px_28px_rgba(83,57,40,0.07)] transition-colors duration-200 focus-within:border-[#9b83bb] focus-within:shadow-[0_12px_32px_rgba(83,57,40,0.09)]">
+              <form onSubmit={handleSubmit} className={`composer-arrive mx-auto w-full max-w-3xl rounded-[16px] border border-[#e1d4c8] bg-[#fffdfa] p-2.5 shadow-[0_8px_24px_rgba(83,57,40,0.06)] transition-[border-color,box-shadow] duration-200 focus-within:border-[#b8735e] focus-within:shadow-[0_10px_28px_rgba(83,57,40,0.08)] ${messages.length === 0 ? "" : "chat-composer-active"}`}>
                 {imagePreview && (
                   <div className="mb-3 flex items-start gap-3 rounded-xl border border-[#e5d9cd] bg-[#f2ece5] p-2.5">
                     <img src={imagePreview} alt="Selected upload preview" className="size-20 rounded-lg object-cover" />
@@ -558,12 +573,12 @@ export default function Home() {
                     <Button type="button" variant="ghost" size="icon" aria-label="Remove image" onClick={clearSelectedImage} className="size-8 text-[#706258] hover:text-red-400"><Trash2 size={15} /></Button>
                   </div>
                 )}
-                <Textarea aria-label="Task for AInode" value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => {
+                <Textarea ref={textareaRef} aria-label="Task for AInode" value={prompt} onChange={handlePromptChange} onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
                     event.currentTarget.form?.requestSubmit();
                   }
-                }} placeholder={selectedAgent ? `Message ${selectedAgent.name}...` : "Ask AInode to do something..."} disabled={isBusy || Boolean(pendingApproval)} className={`min-h-20 resize-none border-0 !bg-transparent px-2 py-1.5 text-[15px] leading-6 text-[#352d28] shadow-none placeholder:text-[#76695f] focus-visible:ring-0 ${hideScrollbar}`} />
+                }} placeholder={selectedAgent ? `Message ${selectedAgent.name}...` : "Ask AInode to do something..."} disabled={isBusy || Boolean(pendingApproval)} rows={1} className={`min-h-10 max-h-44 resize-none border-0 !bg-transparent px-2 py-2 text-[15px] leading-6 text-[#352d28] shadow-none placeholder:text-[#76695f] focus-visible:ring-0 ${hideScrollbar}`} />
                 <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageSelect} />
                 <div className="flex items-center justify-between gap-3 pt-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -586,11 +601,11 @@ export default function Home() {
                   </div>
                   <div className="flex items-center gap-2">
                     <Button type="button" variant="ghost" disabled={isBusy || Boolean(pendingApproval)} onClick={handleNewChat} className="h-8 rounded-lg px-3 text-xs text-[#706258] hover:bg-[#eee5db] hover:text-[#352d28]">New chat</Button>
-                    <Button type="submit" size="icon" disabled={isBusy || Boolean(pendingApproval) || (!prompt.trim() && !selectedImage)} aria-label="Send message" className={`size-8 shrink-0 ${whiteBtn} disabled:bg-[#eee5db] disabled:text-[#76695f]`}><ArrowUp size={16} /></Button>
+                    <Button type="submit" size="icon" disabled={isBusy || Boolean(pendingApproval) || (!prompt.trim() && !selectedImage)} aria-label="Send message" className="size-9 shrink-0 rounded-xl border-0 bg-[#a35e49] text-white hover:bg-[#874a38] disabled:bg-[#eee5db] disabled:text-[#76695f]"><ArrowUp size={17} /></Button>
                   </div>
                 </div>
               </form>
-              <div className="mx-auto mt-3 w-full max-w-3xl"><IntegrationCapsules /><p className="mt-2 text-center text-[10px] text-[#76695f]">AInode can make mistakes. Verify important information.</p></div>
+              <p className="mx-auto mt-2 w-full max-w-3xl text-center text-[10px] text-[#76695f]">AInode can make mistakes. Verify important information.</p>
             </div>
           </section>
         </main>

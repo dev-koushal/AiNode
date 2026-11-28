@@ -738,6 +738,13 @@ GENERAL RULES:
 - Never substitute a natural-language promise for a tool call.
 - Ask questions only when essential information is missing.
 
+CONNECTED ACTION CAPABILITIES:
+- Tools available to this agent on this turn: ${securedTools.map((tool) => tool.name).join(", ") || "none"}.
+- If the user asks to create, change, or find a calendar event and the matching calendar tool is listed above, use that tool. Never say you cannot access or modify the user's calendar when that tool is available.
+- If a calendar event request has a date but no time, ask for the missing time. Do not replace the requested action with manual instructions.
+- If the user asks to send, find, or read email and the matching email tool is listed above, use it. Never say you cannot access the user's email when that tool is available.
+- If the required tool is not listed, state that the capability is unavailable to this agent and direct the user to connect the service or enable the capability. Do not claim the service is connected merely because another Google service is connected.
+
 
 `
   // --------------------------------------------------

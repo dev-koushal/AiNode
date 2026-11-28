@@ -1,8 +1,50 @@
-import { Children, memo, useEffect, useState } from "react";
+import { Children, isValidElement, memo, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
+import { createLowlight } from "lowlight";
+import javascript from "highlight.js/lib/languages/javascript";
+import typescript from "highlight.js/lib/languages/typescript";
+import python from "highlight.js/lib/languages/python";
+import json from "highlight.js/lib/languages/json";
+import sql from "highlight.js/lib/languages/sql";
+import bash from "highlight.js/lib/languages/bash";
+import css from "highlight.js/lib/languages/css";
+import xml from "highlight.js/lib/languages/xml";
+import markdown from "highlight.js/lib/languages/markdown";
+import yaml from "highlight.js/lib/languages/yaml";
+import java from "highlight.js/lib/languages/java";
+import cpp from "highlight.js/lib/languages/cpp";
+
+const highlightLanguages = { javascript, typescript, python, json, sql, bash, css, xml, markdown, yaml, java, cpp };
+const markdownPlugins = [remarkGfm];
+const lowlight = createLowlight(highlightLanguages);
+lowlight.registerAlias({ javascript: ["js"], typescript: ["ts"], python: ["py"], bash: ["sh", "shell"], xml: ["html", "svg"], markdown: ["md"], yaml: ["yml"] });
+
+function getHastText(node) {
+  if (node.type === "text") return node.value;
+  return node.children?.map(getHastText).join("") || "";
+}
+
+function rehypeSelectedHighlight() {
+  return (tree) => {
+    const visit = (node, parent) => {
+      if (node.type === "element" && node.tagName === "code" && parent?.tagName === "pre") {
+        const classes = Array.isArray(node.properties?.className) ? node.properties.className : [];
+        const languageClass = classes.find((name) => /^(language|lang)-/.test(name));
+        const language = languageClass?.replace(/^(language|lang)-/, "");
+        if (language && lowlight.registered(language)) {
+          node.children = lowlight.highlight(language, getHastText(node)).children;
+          node.properties.className = [...new Set([...classes, "hljs"])];
+        }
+      }
+      node.children?.forEach((child) => visit(child, node));
+    };
+    visit(tree, null);
+  };
+}
+
+const markdownRehypePlugins = [rehypeSelectedHighlight];
 
 async function writeClipboard(text) {
   if (navigator.clipboard?.writeText) {
@@ -49,17 +91,19 @@ export function CopyButton({ text, label = "Copy code", className = "" }) {
 }
 
 function getCodeText(children) {
-  return Children.toArray(children).map((child) => {
-    if (typeof child === "string") return child;
-    return typeof child?.props?.children === "string" ? child.props.children : "";
-  }).join("").replace(/\n$/, "");
+  const getText = (child) => {
+    if (typeof child === "string" || typeof child === "number") return String(child);
+    if (Array.isArray(child)) return child.map(getText).join("");
+    return isValidElement(child) ? getText(child.props.children) : "";
+  };
+  return getText(Children.toArray(children)).replace(/\n$/, "");
 }
 
 function getLanguage(children) {
   const code = Children.toArray(children).find((child) => child?.props?.className);
   const match = code?.props?.className?.match(/language-([\w+-]+)/);
   if (!match) return "Code";
-  const aliases = { js: "JavaScript", jsx: "React JSX", ts: "TypeScript", tsx: "React TSX", py: "Python", sh: "Shell", bash: "Shell", yml: "YAML", md: "Markdown", text: "Text" };
+  const aliases = { js: "JavaScript", javascript: "JavaScript", jsx: "React JSX", ts: "TypeScript", typescript: "TypeScript", tsx: "React TSX", py: "Python", python: "Python", sh: "Shell", bash: "Shell", yml: "YAML", yaml: "YAML", md: "Markdown", markdown: "Markdown", json: "JSON", sql: "SQL", html: "HTML", css: "CSS", text: "Text" };
   const language = match[1];
   return aliases[language.toLowerCase()] || language.charAt(0).toUpperCase() + language.slice(1);
 }
@@ -81,13 +125,13 @@ function CodeBlock({ children }) {
 
 const markdownComponents = {
   pre: CodeBlock,
-  code({ className, children, ...props }) {
-    if (className) return <code className={className} {...props}>{children}</code>;
-    return <code className="chat-inline-code" {...props}>{children}</code>;
+  code({ className, children }) {
+    if (className) return <code className={className}>{children}</code>;
+    return <code className="chat-inline-code">{children}</code>;
   },
-  a({ href = "", children, ...props }) {
+  a({ href = "", title, children }) {
     const external = /^https?:\/\//i.test(href);
-    return <a href={href} target={external ? "_blank" : undefined} rel={external ? "noopener noreferrer" : undefined} {...props}>{children}</a>;
+    return <a href={href} title={title} target={external ? "_blank" : undefined} rel={external ? "noopener noreferrer" : undefined}>{children}</a>;
   },
   table({ children }) {
     return <div className="chat-table-scroll"><table>{children}</table></div>;
@@ -97,7 +141,7 @@ const markdownComponents = {
 const MarkdownRenderer = memo(function MarkdownRenderer({ content = "" }) {
   return (
     <div className="chat-markdown">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={markdownComponents}>
+      <ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={markdownRehypePlugins} components={markdownComponents}>
         {content}
       </ReactMarkdown>
     </div>

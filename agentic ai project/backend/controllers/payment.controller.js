@@ -177,7 +177,7 @@ export const verify = async (req, res) => {
       },
     },
     {
-      new: true,
+      returnDocument: "after",
     }
   );
 
