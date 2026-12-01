@@ -54,20 +54,29 @@ export const chatWithAI = async (req, res) => {
       return res.status(400).json({ success: false, message });
     }
 
-    const status = Number(error?.status ?? error?.statusCode);
+    const status = Number(error?.status ?? error?.statusCode ?? error?.response?.status);
     const code = String(error?.code ?? "");
     const name = String(error?.name ?? "");
     if (["MongoServerSelectionError", "MongoNetworkError"].includes(name)) {
       return res.status(503).json({ success: false, message: "Conversation database unavailable. Check the MongoDB connection and try again." });
     }
-    if (status === 401 || status === 403) {
+    if (status === 401 && (name.includes("Authentication") || code === "invalid_api_key")) {
       return res.status(502).json({ success: false, message: "OpenAI rejected the API credentials. Check OPENAI_API_KEY in backend/.env." });
     }
-    if (status === 429 || code === "insufficient_quota") {
+    if (status === 429 || code === "insufficient_quota" || code === "rate_limit_exceeded") {
       return res.status(429).json({ success: false, message: "OpenAI usage limit reached. Check API billing and limits in your OpenAI account." });
     }
-    console.error("Chat error:", message || error);
-    return res.status(502).json({ success: false, message: "AI request failed. Check the backend connection and OpenAI API setup, then try again." });
+    console.error("Chat request failed:", {
+      name,
+      message,
+      code,
+      status: Number.isFinite(status) ? status : undefined,
+      cause: error?.cause?.message,
+    });
+    const safeMessage = String(message || "The request could not be completed.")
+      .replace(/\b(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{20,})\b/g, "[redacted credential]")
+      .slice(0, 240);
+    return res.status(502).json({ success: false, message: `Chat request failed: ${safeMessage}` });
   }
 };
 

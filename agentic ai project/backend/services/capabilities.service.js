@@ -3,9 +3,8 @@ import IntegrationConnection from "../models/integration.model.js";
 const SERVICE_DEFINITIONS = {
   gmail: { provider: "google", service: "gmail" },
   googleCalendar: { provider: "google", service: "google_calendar" },
-  instagram: { provider: "instagram", service: "instagram" },
-  github: { provider: "github", service: "github" },
   notion: { provider: "notion", service: "notion" },
+  youtube: { provider: "google", service: "youtube" },
 };
 
 export const getConnectedServiceIds = async (userId) => {

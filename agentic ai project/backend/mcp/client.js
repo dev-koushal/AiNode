@@ -1,4 +1,4 @@
-import { Client } from "@modelcontextprotocol/client";
+    import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const client = new Client({

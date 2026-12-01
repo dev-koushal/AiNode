@@ -1,15 +1,5 @@
-# Backend setup notes
+# Integration setup
 
-The API expects OAuth callback URLs to match the callback registered with each provider:
+The supported connections are Google (Gmail, Calendar, and YouTube) and Notion. Their OAuth credentials must stay in `backend/.env`; callback URLs must exactly match the provider dashboard configuration. YouTube uses the same Google OAuth client and adds read, analytics, upload, and video management scopes when the user connects YouTube.
 
-- GitHub: `${GITHUB_REDIRECT_URI}` → `/api/integrations/github/callback`
-- Notion: `${NOTION_REDIRECT_URI}` → `/api/integrations/notion/callback`
-
-Add these credentials to `backend/.env` to enable each connection:
-
-- GitHub: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_REDIRECT_URI`
-- Notion: `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET`, `NOTION_REDIRECT_URI`
-
-GitHub access is used only for reading issues assigned to the connected user. The OAuth App requests only `read:user`; it does not request the broad `repo` scope because that scope also grants repository write access. If private-repository issue access is required, configure a GitHub App with fine-grained read-only Issues permission.
-
-Notion access is used only to search and read pages shared with the connected integration. Configure the Notion integration with read-content access only.
+Image analysis is a built-in capability and uses the server-side OpenAI API key. YouTube metadata drafting also uses that server-side key.

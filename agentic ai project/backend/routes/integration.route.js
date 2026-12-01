@@ -1,16 +1,18 @@
 import express from "express";
 import {
   connectGoogle,
+  connectYouTube,
   getIntegrations,
   googleCallback,
   disconnectGoogle,
-  connectInstagram,
-  instagramCallback,
-  getInstagramStatus,
-  disconnectInstagram,
-  connectGithub,
-  githubCallback,
-  disconnectGithub,
+  disconnectYouTube,
+  createYouTubeUploadSession,
+  proxyYouTubeUploadChunk,
+  getYouTubeUploadStatus,
+  proxyYouTubeThumbnail,
+  getRecentYouTubeVideos,
+  deleteYouTubeVideo,
+  generateYouTubeMetadata,
   connectNotion,
   notionCallback,
   disconnectNotion,
@@ -22,19 +24,19 @@ const integrationRouter = express.Router();
 
 // Google Integration
 integrationRouter.get("/google/connect", protect, connectGoogle);
+integrationRouter.get("/youtube/connect", protect, connectYouTube);
+integrationRouter.post("/youtube/disconnect", protect, disconnectYouTube);
+integrationRouter.post("/youtube/upload-session", protect, createYouTubeUploadSession);
+integrationRouter.put("/youtube/upload-chunk", protect, proxyYouTubeUploadChunk);
+integrationRouter.post("/youtube/upload-status", protect, getYouTubeUploadStatus);
+integrationRouter.post("/youtube/thumbnail", protect, proxyYouTubeThumbnail);
+integrationRouter.get("/youtube/recent-videos", protect, getRecentYouTubeVideos);
+integrationRouter.post("/youtube/delete-video", protect, deleteYouTubeVideo);
+integrationRouter.post("/youtube/generate-metadata", protect, generateYouTubeMetadata);
 integrationRouter.get("/google/callback", googleCallback);
 integrationRouter.post("/google/disconnect", protect, disconnectGoogle);
 
-// Instagram Integration
-integrationRouter.get("/instagram/auth", protect, connectInstagram);
-integrationRouter.get("/instagram/callback", instagramCallback);
-integrationRouter.get("/instagram/status", protect, getInstagramStatus);
-integrationRouter.post("/instagram/disconnect", protect, disconnectInstagram);
-
-// GitHub and Notion
-integrationRouter.get("/github/connect", protect, connectGithub);
-integrationRouter.get("/github/callback", githubCallback);
-integrationRouter.post("/github/disconnect", protect, disconnectGithub);
+// Notion
 integrationRouter.get("/notion/connect", protect, connectNotion);
 integrationRouter.get("/notion/callback", notionCallback);
 integrationRouter.post("/notion/disconnect", protect, disconnectNotion);

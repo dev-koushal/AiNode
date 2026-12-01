@@ -166,6 +166,8 @@ const createAgentGraph = async (agent, userId, selectedServices) => {
   const listGithubIssuesMcpTool = findTool(mcpTools, ["automate_list_github_issues", "list_github_issues"]);
   const searchNotionMcpTool = findTool(mcpTools, ["automate_search_notion", "search_notion"]);
   const readNotionPageMcpTool = findTool(mcpTools, ["automate_read_notion_page", "read_notion_page"]);
+  const youtubeStatsMcpTool = findTool(mcpTools, ["automate_get_youtube_channel_stats", "get_youtube_channel_stats"]);
+  const youtubePerformanceMcpTool = findTool(mcpTools, ["automate_get_youtube_video_performance", "get_youtube_video_performance"]);
 
   const publishInstagramImageMcpTool = findTool(mcpTools, [
     "automate_publish_instagram_image",
@@ -206,11 +208,21 @@ const analyzeImageMcpTool = findTool(mcpTools, [
     "search_notion",
     "automate_read_notion_page",
     "read_notion_page",
+    "automate_get_youtube_channel_stats",
+    "get_youtube_channel_stats",
+    "automate_get_youtube_video_performance",
+    "get_youtube_video_performance",
   ]);
 
-  const securedTools = mcpTools.filter(
-    (tool) => !protectedToolNames.has(tool.name)
-  );
+  const securedTools = mcpTools.filter((tool) => {
+    const schemaShape = tool.schema?.shape;
+    const requiresBackendIdentity = Boolean(
+      schemaShape?.authToken ||
+      tool.schema?.jsonSchema?.properties?.authToken ||
+      tool.schema?.properties?.authToken
+    );
+    return !protectedToolNames.has(tool.name) && !requiresBackendIdentity;
+  });
 
   // A general chat receives only the services explicitly selected for this
   // turn. Saved agents use their configured capabilities unless the user has
@@ -218,9 +230,8 @@ const analyzeImageMcpTool = findTool(mcpTools, [
   const serviceCapabilities = {
     gmail: ["gmail.read", "gmail.send"],
     googleCalendar: ["event.read", "event.schedule"],
-    instagram: ["post.instagram"],
-    github: ["github.issue.read"],
     notion: ["notion.search", "notion.read"],
+    youtube: ["youtube.channel.read"],
   };
   const serviceCapabilityIds = new Set(Object.values(serviceCapabilities).flat());
   const allowedCapabilities = new Set(
@@ -231,16 +242,19 @@ const analyzeImageMcpTool = findTool(mcpTools, [
         ]
       : (agent?.tools || [])
   );
+  // Capabilities for retired services are blocked for older saved agents too.
+  for (const capability of ["post.instagram", "github.issue.read"]) {
+    allowedCapabilities.delete(capability);
+  }
   const connectedServices = new Set(await getConnectedServiceIds(userId));
   const capabilityService = {
     "gmail.read": "gmail",
     "gmail.send": "gmail",
     "event.read": "googleCalendar",
     "event.schedule": "googleCalendar",
-    "post.instagram": "instagram",
-    "github.issue.read": "github",
     "notion.search": "notion",
     "notion.read": "notion",
+    "youtube.channel.read": "youtube",
   };
   for (const [capability, service] of Object.entries(capabilityService)) {
     if (!connectedServices.has(service)) allowedCapabilities.delete(capability);
@@ -590,6 +604,24 @@ Never invent email content.
     }));
   }
 
+  if (youtubeStatsMcpTool && allowedCapabilities.has("youtube.channel.read")) {
+    securedTools.push(new DynamicStructuredTool({
+      name: "get_youtube_channel_stats",
+      description: "Retrieve the user's connected YouTube channel subscriber count and channel statistics. Use this for questions about their subscribers or channel stats. Read-only.",
+      schema: z.object({}),
+      func: async () => invokeMcpTool(youtubeStatsMcpTool, { authToken: makeAuthToken(userId) }),
+    }));
+  }
+
+  if (youtubePerformanceMcpTool && allowedCapabilities.has("youtube.channel.read")) {
+    securedTools.push(new DynamicStructuredTool({
+      name: "get_youtube_video_performance",
+      description: "Show recent uploaded videos and actual YouTube Analytics metrics such as watch time, average view duration, views, likes, comments, and subscribers gained. Use for questions about recent video performance. Read-only.",
+      schema: z.object({ days: z.number().int().min(1).max(365).default(28), maxResults: z.number().int().min(1).max(20).default(10) }),
+      func: async (args) => invokeMcpTool(youtubePerformanceMcpTool, { authToken: makeAuthToken(userId), ...args }),
+    }));
+  }
+
   // --------------------------------------------------
   // PUBLISH INSTAGRAM IMAGE TOOL
   // --------------------------------------------------
@@ -801,6 +833,12 @@ NOTION RULES:
 1. Use search_notion to find pages, then read_notion_page to retrieve relevant content.
 2. Summarize actual page content returned by the tools; do not infer undocumented steps.
 3. Notion access is read-only.
+
+YOUTUBE RULES:
+1. Use get_youtube_channel_stats for subscriber counts and channel totals.
+2. Use get_youtube_video_performance for recent video performance and analytics questions.
+3. If YouTube is the only relevant connected service, infer that platform from the user's request instead of asking them to specify it.
+4. Report only metrics returned by YouTube; clearly say when an analytics metric is unavailable.
 
 INSTAGRAM PUBLISHING RULES:
 1. If the latest user message asks to post, publish, share or upload an

@@ -815,47 +815,6 @@ modify emails, and does not require approval.
 );
 
 // ---------------------------------------------
-// TOOL: LIST ASSIGNED GITHUB ISSUES
-// ---------------------------------------------
-
-server.registerTool(
-  "list_github_issues",
-  {
-    description: "List open issues assigned to the authenticated GitHub user. This is read-only.",
-    inputSchema: z.object({
-      authToken: z.string().min(1),
-      state: z.enum(["open", "closed", "all"]).default("open"),
-      maxResults: z.number().int().min(1).max(50).default(20),
-    }),
-  },
-  async ({ authToken, state, maxResults }) => {
-    try {
-      const userId = verifyBackendToken(authToken);
-      const accessToken = await getServiceAccessToken(userId, "github", "github");
-      const { data } = await axios.get("https://api.github.com/issues", {
-        params: { filter: "assigned", state, per_page: maxResults },
-        headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" },
-        timeout: 15000,
-      });
-      const issues = data.map((issue) => ({
-        number: issue.number,
-        title: issue.title,
-        state: issue.state,
-        repository: issue.repository_url?.split("/").slice(-2).join("/"),
-        url: issue.html_url,
-        assignee: issue.assignee?.login || null,
-        updatedAt: issue.updated_at,
-        labels: (issue.labels || []).map((label) => label.name),
-      }));
-      return { content: [{ type: "text", text: JSON.stringify({ success: true, count: issues.length, issues }) }] };
-    } catch (error) {
-      console.error("list_github_issues failed:", error.response?.data || error.message);
-      return errorResponse("Unable to retrieve GitHub issues. Check the GitHub connection and repository permissions.");
-    }
-  }
-);
-
-// ---------------------------------------------
 // TOOLS: SEARCH AND READ NOTION PAGES
 // ---------------------------------------------
 
@@ -944,329 +903,58 @@ server.registerTool(
   }
 );
 
-// ---------------------------------------------
-// TOOL: PUBLISH IMAGE TO INSTAGRAM
-// ---------------------------------------------
-
-async function generateInstagramCaption({
-  topic,
-  imageDescription,
-  hashtags = [],
-}) {
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error(
-      "OPENAI_API_KEY is required when caption is not provided."
-    );
-  }
-
-  const model = process.env.OPENAI_MODEL || "gpt-4.1-mini";
-
-  const hashtagText = hashtags.length
-    ? hashtags
-        .map((tag) => `#${String(tag).replace(/^#+/, "")}`)
-        .join(" ")
-    : "";
-
-  const prompt = `
-Write an engaging Instagram caption.
-
-Topic: ${topic || "Not provided"}
-Image description: ${
-    imageDescription ||
-    "Not provided. Do not assume what the image depicts."
-  }
-User hashtags: ${hashtagText || "None"}
-
-Rules:
-- Write naturally and keep the caption concise.
-- Do not claim to see the image.
-- Include relevant hashtags when appropriate.
-- Do not add explanations or quotation marks.
-- Return only the caption.
-`;
-
-  const response = await axios.post(
-    "https://api.openai.com/v1/chat/completions",
-    {
-      model,
-      messages: [
-        {
-          role: "system",
-          content:
-            "You generate natural Instagram captions and relevant hashtags.",
-        },
-        {
-          role: "user",
-          content: prompt,
-        },
-      ],
-      temperature: 0.7,
-      max_tokens: 250,
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      timeout: 30000,
-    }
-  );
-
-  const generatedCaption =
-    response.data?.choices?.[0]?.message?.content?.trim();
-
-  if (!generatedCaption) {
-    throw new Error(
-      "AI did not return an Instagram caption."
-    );
-  }
-
-  return generatedCaption.slice(0, 2200);
-}
-
-// Register Instagram publishing tool
 server.registerTool(
-  "publish_instagram_image",
+  "get_youtube_channel_stats",
   {
-    description: `
-Publish an image to the authenticated user's connected Instagram account.
-
-Use this tool ONLY when the user explicitly requests an Instagram
-post or asks to publish an image to Instagram.
-
-Examples:
-- Post this image on Instagram.
-- Upload this image to my Instagram.
-- Publish this image with a caption.
-
-Do NOT use this tool when:
-- The user only uploads an image.
-- The user asks what an image contains.
-- The user asks to explain or analyze an image.
-- The user asks to describe an image.
-
-For image understanding, use analyze_image instead.
-
-Requirements:
-- imageUrl must be a public HTTPS URL.
-- Generate a caption if one is not provided.
-- The application requires explicit user approval before publishing.
-- Never claim success unless publishing is confirmed.
-`,
-    inputSchema: z.object({
-      authToken: z.string().min(1),
-
-      imageUrl: z
-        .string()
-        .url()
-        .refine(
-          (url) => url.startsWith("https://"),
-          {
-            message:
-              "imageUrl must be a public HTTPS URL.",
-          }
-        ),
-
-      caption: z
-        .string()
-        .trim()
-        .max(2200)
-        .optional(),
-
-      topic: z
-        .string()
-        .trim()
-        .max(300)
-        .optional(),
-
-      imageDescription: z
-        .string()
-        .trim()
-        .max(1000)
-        .optional(),
-
-      hashtags: z
-        .array(
-          z.string().trim().min(1).max(100)
-        )
-        .max(30)
-        .optional(),
-    }),
+    description: "Read statistics for the connected YouTube channel.",
+    inputSchema: z.object({ authToken: z.string().min(1) }),
   },
-
-  async ({
-    authToken,
-    imageUrl,
-    caption,
-    topic,
-    imageDescription,
-    hashtags = [],
-  }) => {
+  async ({ authToken }) => {
     try {
-      // 1. Authenticate the backend user.
       const userId = verifyBackendToken(authToken);
-
-      await connectDatabase();
-
-      // 2. Find the connected Instagram account.
-    const accessToken = process.env.INSTAGRAM_ACCESS_TOKEN;
-const instagramId = process.env.INSTAGRAM_ACCOUNT_ID;
-
-if (!accessToken || !instagramId) {
-  return errorResponse("Instagram credentials are missing.");
-}
-
-     
-
-
-      // 5. Generate caption if the user did not provide one.
-      let finalCaption = caption?.trim();
-
-      if (!finalCaption) {
-        finalCaption = await generateInstagramCaption({
-          topic,
-          imageDescription,
-          hashtags,
-        });
-      } else if (hashtags.length > 0) {
-        const formattedHashtags = hashtags
-          .map(
-            (tag) =>
-              `#${tag.replace(/^#+/, "")}`
-          )
-          .join(" ");
-
-        finalCaption =
-          `${finalCaption}\n\n${formattedHashtags}`;
-      }
-
-      finalCaption = finalCaption.slice(0, 2200);
-
-      // 6. Instagram Graph API configuration.
-      const apiVersion =
-  process.env.INSTAGRAM_GRAPH_VERSION || "v23.0";
-
-const graphBaseUrl =
-  `https://graph.facebook.com/${apiVersion}`;
-
-      const requestConfig = {
-        timeout: 30000,
-      };
-
-      // 7. Create the media container.
-      const containerResponse = await axios.post(
-       `${graphBaseUrl}/${instagramId}/media`,
-        null,
-        {
-          ...requestConfig,
-          params: {
-            image_url: imageUrl,
-            caption: finalCaption,
-            access_token: accessToken,
-          },
-        }
-      );
-
-      const creationId =
-        containerResponse.data?.id;
-
-      if (!creationId) {
-        throw new Error(
-          "Instagram did not return a media container ID."
-        );
-      }
-
-      // 8. Wait until Instagram finishes processing.
-      let isReady = false;
-
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const statusResponse = await axios.get(
-          `${graphBaseUrl}/${creationId}`,
-          {
-            ...requestConfig,
-            params: {
-              fields: "status_code",
-              access_token: accessToken,
-            },
-          }
-        );
-
-        const status =
-          statusResponse.data?.status_code;
-
-        if (status === "FINISHED") {
-          isReady = true;
-          break;
-        }
-
-        if (
-          status === "ERROR" ||
-          status === "EXPIRED"
-        ) {
-          throw new Error(
-            `Instagram media processing failed: ${status}`
-          );
-        }
-
-        await new Promise((resolve) =>
-          setTimeout(resolve, 3000)
-        );
-      }
-
-      if (!isReady) {
-        return errorResponse(
-          `Instagram is still processing the image. Container ID: ${creationId}. Check its status before retrying publication.`
-        );
-      }
-
-      // 9. Publish the image.
-      const publishResponse = await axios.post(
-        `${graphBaseUrl}/${instagramId}/media_publish`,
-        null,
-        {
-          ...requestConfig,
-          params: {
-            creation_id: creationId,
-            access_token: accessToken,
-          },
-        }
-      );
-
-      // 10. Return the result to the AI agent.
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              success: true,
-              message:
-                "Instagram image published successfully.",
-              mediaId:
-                publishResponse.data?.id || null,
-             
-              caption: finalCaption,
-            }),
-          },
-        ],
-      };
+      const oauth = await getGoogleOAuthClient(userId, "youtube");
+      const { data } = await google.youtube({ version: "v3", auth: oauth }).channels.list({ part: ["snippet", "statistics"], mine: true, maxResults: 1 });
+      const channel = data.items?.[0];
+      if (!channel) return errorResponse("No YouTube channel was found on the connected Google account.");
+      return { content: [{ type: "text", text: JSON.stringify({ channel: channel.snippet?.title, subscribers: channel.statistics?.subscriberCount ?? null, views: channel.statistics?.viewCount ?? null, videos: channel.statistics?.videoCount ?? null, hiddenSubscriberCount: Boolean(channel.statistics?.hiddenSubscriberCount) }) }] };
     } catch (error) {
-      console.error(
-        "publish_instagram_image failed:",
-        error.response?.data || error.message
-      );
-
-      const apiMessage =
-        error.response?.data?.error?.message;
-
-      return errorResponse(
-        apiMessage
-          ? `Instagram publishing failed: ${apiMessage}`
-          : `Unable to publish Instagram image: ${error.message}`
-      );
+      console.error("YouTube channel stats:", error.response?.data || error.message);
+      return errorResponse("Could not read YouTube channel stats. Check the connection and YouTube Data API v3 access.");
     }
   }
 );
 
+server.registerTool(
+  "get_youtube_video_performance",
+  {
+    description: "Read recent video counts and analytics for the connected YouTube channel.",
+    inputSchema: z.object({ authToken: z.string().min(1), days: z.number().int().min(1).max(365).default(28), maxResults: z.number().int().min(1).max(20).default(10) }),
+  },
+  async ({ authToken, days, maxResults }) => {
+    try {
+      const userId = verifyBackendToken(authToken);
+      const oauth = await getGoogleOAuthClient(userId, "youtube");
+      const youtube = google.youtube({ version: "v3", auth: oauth });
+      const { data: channelData } = await youtube.channels.list({ part: ["contentDetails"], mine: true, maxResults: 1 });
+      const channel = channelData.items?.[0];
+      if (!channel) return errorResponse("No YouTube channel was found on the connected account.");
+      const { data: uploads } = await youtube.playlistItems.list({ part: ["contentDetails"], playlistId: channel.contentDetails?.relatedPlaylists?.uploads, maxResults });
+      const ids = (uploads.items || []).map((item) => item.contentDetails?.videoId).filter(Boolean);
+      const { data: videos } = ids.length ? await youtube.videos.list({ part: ["snippet", "statistics"], id: ids }) : { data: { items: [] } };
+      let analytics = [];
+      try {
+        const endDate = new Date();
+        const startDate = new Date(endDate.getTime() - days * 86400000);
+        const report = await google.youtubeAnalytics({ version: "v2", auth: oauth }).reports.query({ ids: "channel==MINE", startDate: startDate.toISOString().slice(0, 10), endDate: endDate.toISOString().slice(0, 10), metrics: "views,estimatedMinutesWatched,averageViewDuration,subscribersGained", dimensions: "video", maxResults: 200 });
+        analytics = report.data.rows || [];
+      } catch (error) { console.warn("YouTube Analytics unavailable:", error.response?.data?.error?.message || error.message); }
+      return { content: [{ type: "text", text: JSON.stringify({ videos: (videos.items || []).map((video) => ({ id: video.id, title: video.snippet?.title, views: video.statistics?.viewCount ?? null, likes: video.statistics?.likeCount ?? null, comments: video.statistics?.commentCount ?? null, url: `https://www.youtube.com/watch?v=${video.id}` })), analytics }) }] };
+    } catch (error) {
+      console.error("YouTube video performance:", error.response?.data || error.message);
+      return errorResponse("Could not read YouTube video performance.");
+    }
+  }
+);
 
 // ---------------------------------------------
 // TOOL: ANALYZE IMAGE (VISION)

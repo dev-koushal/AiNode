@@ -24,6 +24,7 @@ const integrationConnectionSchema = new mongoose.Schema(
         enum: [
           "gmail",
           "google_calendar",
+          "youtube",
           "instagram",
           "github",
           "notion",

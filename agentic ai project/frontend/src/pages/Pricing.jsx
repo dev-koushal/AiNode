@@ -8,9 +8,11 @@ import {
   Users,
   Coins,
   ArrowRight,
+  ArrowLeft,
   Sparkles,
   Loader2,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -214,6 +216,10 @@ function Pricing() {
       />
 
       <div className="relative z-10 mx-auto max-w-6xl">
+        <Link to="/" className="mb-8 inline-flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm text-[#76695f] transition-colors hover:bg-[#f1e9df] hover:text-[#352d28] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#a35e49]">
+          <ArrowLeft size={16} aria-hidden="true" />
+          Back
+        </Link>
         {/* Header */}
         <div className="mb-12 text-center">
           <Badge

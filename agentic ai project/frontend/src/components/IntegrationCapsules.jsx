@@ -1,12 +1,12 @@
 ﻿import { useEffect, useState } from "react";
 import { Check, ArrowUpRight } from "lucide-react";
-import { FaGithub, FaGoogleDrive, FaGoogle, FaLinkedin, FaSlack, FaInstagram, FaDiscord, FaTelegram, FaWhatsapp, FaDropbox, FaMicrosoft, FaTrello, FaJira, FaYoutube } from "react-icons/fa";
-import { SiNotion, SiGooglesheets, SiShopify, SiStripe } from "react-icons/si";
+import { FaGoogle, FaYoutube } from "react-icons/fa";
+import { SiNotion } from "react-icons/si";
 import { Link } from "react-router-dom";
 import api from "@/api";
 import { services } from "@/lib/integrations";
 
-const serviceIcons = { github: FaGithub, googleDrive: FaGoogleDrive, gmail: FaGoogle, googleCalendar: FaGoogle, googleSheets: SiGooglesheets, linkedin: FaLinkedin, slack: FaSlack, instagram: FaInstagram, discord: FaDiscord, notion: SiNotion, telegram: FaTelegram, whatsapp: FaWhatsapp, dropbox: FaDropbox, outlook: FaMicrosoft, teams: FaMicrosoft, trello: FaTrello, jira: FaJira, youtube: FaYoutube, shopify: SiShopify, stripe: SiStripe };
+const serviceIcons = { gmail: FaGoogle, googleCalendar: FaGoogle, notion: SiNotion, youtube: FaYoutube };
 
 export default function IntegrationCapsules({ compact = false }) {
   const [connections, setConnections] = useState({});
@@ -25,9 +25,7 @@ export default function IntegrationCapsules({ compact = false }) {
     if (!service.provider) return;
     try {
       setConnecting(service.id);
-      const path = service.id === "instagram"
-        ? "/api/integrations/instagram/auth"
-        : `/api/integrations/${service.provider}/connect`;
+      const path = `/api/integrations/${service.provider}/connect`;
       const { data } = await api.get(path);
       if (!data.success || !data.url) throw new Error("Authorization link unavailable.");
       window.location.assign(data.url);

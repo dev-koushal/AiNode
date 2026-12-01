@@ -1,12 +1,17 @@
 ﻿import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowLeft, Bot, Check, Plus } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { ArrowLeft, Bot, CalendarDays, Check, ChevronDown, ExternalLink, Plus, ScanEye, Search as SearchIcon } from "lucide-react";
+import { FaGoogle, FaYoutube } from "react-icons/fa";
+import { SiNotion } from "react-icons/si";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { createAgentApi } from "@/features/agents/agentApi";
 import BrandLogo from "@/components/BrandLogo";
+import api from "@/api";
+import { agentCapabilityCategories, agentServiceCatalog } from "@/lib/agentCapabilities";
 
 // ---------------- SENSE-STYLE DARK UI ----------------
 
@@ -16,59 +21,21 @@ const darkPanel =
 const fieldCls =
   "rounded-xl border-[#e5d9cd] bg-[#fffdfa] text-sm text-[#352d28] backdrop-blur-xl placeholder:text-[#76695f] focus-visible:border-[#d2c2b4] focus-visible:ring-0";
 
-const availableTools = [
-  
-  {
-    id: "web.search",
-    name: "Web Search",
-    description: "Search for information on the web",
-  },
-  {
-    id: "gmail.read",
-    name: "Read Emails",
-    description: "Read and summarize emails",
-  },
-  {
-    id: "gmail.send",
-    name: "Send Emails",
-    description: "Draft and send emails",
-  },
-  {
-    id: "event.schedule",
-    name: "Create calendar events",
-    description: "Schedule events in Google Calendar",
-  },
-  {
-    id: "event.read",
-    name: "Read calendar events",
-    description: "Find and review events in Google Calendar",
-  },
-  {
-    id: "image.analyze",
-    name: "Analyze Image",
-    description: "analyze image",
-  },
-  {
-    id: "post.instagram",
-    name: "Post on Instagram",
-    description: "publish Post on Instagram",
-  },
-  {
-    id: "github.issue.read",
-    name: "Review GitHub issues",
-    description: "Read open issues assigned to you",
-  },
-  {
-    id: "notion.search",
-    name: "Search Notion",
-    description: "Find pages in connected workspaces",
-  },
-  {
-    id: "notion.read",
-    name: "Read Notion pages",
-    description: "Read page content returned by search",
-  },
-];
+const serviceIcons = {
+  gmail: FaGoogle,
+  googleCalendar: CalendarDays,
+  notion: SiNotion,
+  youtube: FaYoutube,
+  imageAnalysis: ScanEye,
+};
+const categoryStyles = {
+  Communication: "bg-sky-50 text-sky-800",
+  Productivity: "bg-violet-50 text-violet-800",
+  Social: "bg-pink-50 text-pink-800",
+  Developer: "bg-emerald-50 text-emerald-800",
+  Search: "bg-amber-50 text-amber-800",
+  Other: "bg-[#eee5db] text-[#5f5148]",
+};
 
 export default function CreateAgent() {
   const navigate = useNavigate();
@@ -83,6 +50,35 @@ export default function CreateAgent() {
 
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("All");
+  const [expandedService, setExpandedService] = useState(null);
+  const [integrations, setIntegrations] = useState({});
+
+  useEffect(() => {
+    let active = true;
+    api.get("/api/integrations")
+      .then(({ data }) => { if (active) setIntegrations(data.integrations || {}); })
+      .catch(() => { if (active) setIntegrations({}); });
+    return () => { active = false; };
+  }, []);
+
+  const visibleServices = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return agentServiceCatalog.filter((service) => {
+      if (category !== "All" && service.category !== category) return false;
+      if (!query) return true;
+      return [service.id === "googleCalendar" ? "Google Calendar" : service.name, service.description, service.category, ...service.capabilities.flatMap((capability) => [capability.name, capability.description])]
+        .some((value) => value.toLowerCase().includes(query));
+    });
+  }, [category, search]);
+
+  const connectedServices = agentServiceCatalog.filter((service) => !service.builtIn && integrations[service.id]?.connected);
+  const selectedCapabilityCount = agentServiceCatalog.reduce(
+    (total, service) => total + service.capabilities.filter((capability) => form.tools.includes(capability.id)).length,
+    0,
+  );
+  const availableCapabilityCount = agentServiceCatalog.reduce((total, service) => total + service.capabilities.length, 0);
 
   const updateField = (field, value) => {
     setForm((previous) => ({
@@ -276,57 +272,55 @@ const handleSubmit = async (event) => {
               </select>
             </section>
 
-            {/* Tools */}
-            <section>
-              <div className="mb-3">
-                <h2 className="text-xs font-medium text-[#5f5148]">
-                  Default capabilities
-                </h2>
-
-                <p className="mt-1 text-xs text-[#76695f]">
-                  Choose the services and actions this assistant should keep ready.
-                </p>
+            <section className="space-y-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[#352d28]">Choose what this agent can access</h2>
+                <p className="mt-1 text-xs text-[#76695f]">Choose services, then enable only the actions you need.</p>
               </div>
 
-              <div className="overflow-hidden rounded-2xl border border-[#e5d9cd]">
-                {availableTools.map((tool, index) => {
-                  const selected = form.tools.includes(tool.id);
+              <label className="flex h-10 items-center gap-2.5 rounded-xl border border-[#e5d9cd] bg-[#fffdfa] px-3 focus-within:border-[#b8735e]">
+                <SearchIcon size={15} className="text-[#8d7b70]" />
+                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search apps & capabilities..." className="min-w-0 flex-1 bg-transparent text-xs text-[#352d28] outline-none placeholder:text-[#9b8678]" />
+              </label>
 
-                  return (
-                    <button
-                      key={tool.id}
-                      type="button"
-                      onClick={() => toggleTool(tool.id)}
-                      className={`flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition ${
-                        index !== 0 ? "border-t border-[#e7ddd3]" : ""
-                      } ${
-                        selected
-                          ? "bg-[#eee5db]"
-                          : "bg-[#f8f4ee] hover:bg-[#f4eee6]"
-                      }`}
-                    >
-                      <div>
-                        <p className="text-xs font-medium text-[#352d28]">
-                          {tool.name}
-                        </p>
+              <div className="flex flex-wrap gap-1.5" aria-label="Filter service categories">
+                {agentCapabilityCategories.map((item) => <button key={item} type="button" onClick={() => setCategory(item)} className={`rounded-full border px-3 py-1.5 text-[11px] transition ${category === item ? "border-[#a35e49] bg-[#f5e2d8] font-medium text-[#512c22]" : "border-[#e5d9cd] bg-[#fffdfa] text-[#76695f] hover:bg-[#f4eee6]"}`}>{item}</button>)}
+              </div>
 
-                        <p className="mt-1 text-[11px] text-[#76695f]">
-                          {tool.description}
-                        </p>
-                      </div>
-
-                      <span
-                        className={`flex size-[18px] shrink-0 items-center justify-center rounded-md border ${
-                          selected
-                            ? "border-white bg-white text-zinc-900"
-                            : "border-[#d8c9bb] text-transparent"
-                        }`}
-                      >
-                        {selected && <Check size={12} />}
-                      </span>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {visibleServices.map((service) => {
+                  const Icon = serviceIcons[service.id] || Code2;
+                  const connected = service.builtIn || Boolean(integrations[service.id]?.connected);
+                  const selectedCount = service.capabilities.filter((capability) => form.tools.includes(capability.id)).length;
+                  const expanded = expandedService === service.id;
+                  return <div key={service.id} className="min-w-0">
+                    <button type="button" aria-expanded={expanded} onClick={() => setExpandedService(expanded ? null : service.id)} className={`flex min-h-[84px] w-full items-center gap-3 rounded-xl border p-3 text-left transition ${expanded ? "border-[#b8735e] bg-[#f7eee8] ring-1 ring-[#dfb8a7]" : "border-[#e5d9cd] bg-[#fffdfa] hover:border-[#cda18d] hover:bg-[#fbf7f2]"}`}>
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-[#f4eee6] text-[#7f4b3a]">{service.id === "notion" ? <SiNotion size={18} /> : service.id === "youtube" ? <FaYoutube size={18} /> : service.id === "gmail" ? <FaGoogle size={18} /> : <Icon size={18} />}</span>
+                      <span className="min-w-0 flex-1"><span className="flex flex-wrap items-center gap-1.5"><span className="truncate text-xs font-semibold text-[#352d28]">{service.id === "googleCalendar" ? "Google Calendar" : service.name}</span><span className={`rounded-full px-1.5 py-0.5 text-[9px] ${categoryStyles[service.category]}`}>{service.category}</span>{selectedCount > 0 && <span className="rounded-full bg-[#f5e2d8] px-1.5 py-0.5 text-[9px] font-medium text-[#7a4939]">{selectedCount} enabled</span>}</span><span className="mt-0.5 block truncate text-[11px] text-[#76695f]">{service.description}</span><span className="mt-1 flex items-center gap-1 text-[10px] text-[#9b8678]">{service.capabilities.length} {service.capabilities.length === 1 ? "capability" : "capabilities"}<span aria-hidden="true">·</span><span className={connected ? "text-emerald-700" : "text-[#9b8678]"}>{service.builtIn ? "Built in" : connected ? "Connected" : "Not connected"}</span></span></span>
+                      <ChevronDown size={15} className={`shrink-0 text-[#8d7b70] transition-transform ${expanded ? "rotate-180" : ""}`} />
                     </button>
-                  );
+                    {expanded && <div className="mt-1 space-y-1 rounded-xl border border-[#e9dfd5] bg-[#f8f4ee] p-2">
+                      {service.capabilities.map((capability) => {
+                        const enabled = form.tools.includes(capability.id);
+                        return <button key={capability.id} type="button" aria-pressed={enabled} onClick={() => toggleTool(capability.id)} className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-[#fffdfa]">
+                          <span className={`grid size-4 shrink-0 place-items-center rounded border ${enabled ? "border-[#a35e49] bg-[#a35e49] text-white" : "border-[#cdbbad] bg-white text-transparent"}`}><Check size={11} /></span>
+                          <span className="min-w-0 flex-1"><span className="block text-[11px] font-medium text-[#493d35]">{capability.name}</span><span className="block text-[10px] text-[#8d7b70]">{capability.description}</span></span>
+                        </button>;
+                      })}
+                      {!connected && !service.builtIn && <Link to="/integrations" className="mt-1 inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] text-[#89513f] hover:underline">Connect {service.id === "googleCalendar" ? "Google Calendar" : service.name}<ExternalLink size={11} /></Link>}
+                    </div>}
+                  </div>;
                 })}
+                {!visibleServices.length && <p className="col-span-full rounded-xl border border-dashed border-[#d8c9bb] p-5 text-center text-xs text-[#76695f]">No apps or capabilities match that search.</p>}
+              </div>
+
+              <div className="rounded-xl border border-[#eee5db] bg-[#f8f4ee] px-3.5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px]">
+                  <p className="font-medium text-[#493d35]">Connected services: {connectedServices.length}</p>
+                  <p className="font-medium text-[#493d35]">Available capabilities: {availableCapabilityCount}</p>
+                </div>
+                <p className="mt-1 truncate text-[10px] text-[#76695f]">{connectedServices.map((service) => service.id === "googleCalendar" ? "Calendar" : service.name).join(" · ") || "No services connected yet"}</p>
+                <p className="mt-1 text-[10px] text-[#9b8678]">Enabled for this agent: {selectedCapabilityCount} · Connect a service to use its selected capabilities.</p>
               </div>
             </section>
 
