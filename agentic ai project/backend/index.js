@@ -9,18 +9,30 @@ import agentRouter from "./routes/agent.routes.js";
 import agentChatRouter from "./routes/agentChat.routes.js";
 import chatRouter from "./routes/chat.routes.js";
 import integrationRouter from "./routes/integration.route.js";
+import youtubeRouter from "./routes/youtube.route.js";
 import paymentRouter from "./routes/payment.routes.js";
 dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+const configuredOrigins = [
+  clientUrl,
+  clientUrl.replace("://", "://www."),
+];
+const localDevelopmentOrigins = process.env.NODE_ENV === "production"
+  ? []
+  : ["http://localhost:5173"];
+const allowedOrigins = [...new Set([...configuredOrigins, ...localDevelopmentOrigins])];
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || "http://localhost:5173",
-    credentials:true
+    origin: allowedOrigins,
+    credentials: true,
   })
 );
+
 app.use(express.json());
 app.use(cookieParser());
 
@@ -29,6 +41,7 @@ app.use("/api/agents", agentRouter);
 app.use("/api/agent-chat", agentChatRouter);
 app.use("/api/chat", chatRouter);
 app.use("/api/integrations", integrationRouter);
+app.use("/api/youtube", youtubeRouter);
 app.use("/api/payment", paymentRouter);
 
 

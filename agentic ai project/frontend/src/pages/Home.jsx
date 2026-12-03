@@ -23,6 +23,7 @@ import ChatMessage from "@/components/chat/ChatMessage";
 import ConnectedServiceSelector from "@/components/chat/ConnectedServiceSelector";
 import api from "@/api";
 import { agentServiceCatalog } from "@/lib/agentCapabilities";
+import { useUploads } from "@/components/UploadProvider";
 
 const hideScrollbar =
   "[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
@@ -70,6 +71,7 @@ export default function Home() {
   const fileInputRef = useRef(null);
   const thumbnailInputRef = useRef(null);
   const { user: currentUser } = useSelector((state) => state.auth);
+  const { enqueue } = useUploads();
 
   const [prompt, setPrompt] = useState("");
   const [agents, setAgents] = useState([]);
@@ -535,24 +537,6 @@ export default function Home() {
     }
   };
 
-  const uploadVideoChunk = async ({ url, file, start, end }) => {
-    const { data } = await api.put("/api/integrations/youtube/upload-chunk", file.slice(start, end), {
-      params: { uploadUrl: url },
-      headers: { "Content-Type": file.type || "video/mp4", "Content-Range": `bytes ${start}-${end - 1}/${file.size}` },
-      validateStatus: (status) => (status >= 200 && status < 300) || status === 308,
-      onUploadProgress: (event) => {
-        if (event.total) setYoutubeUploadProgress(Math.min(99, Math.round(((start + event.loaded) / file.size) * 100)));
-      },
-    });
-    return data;
-  };
-
-  const uploadYoutubeThumbnail = ({ videoId, file }) =>
-    api.post("/api/integrations/youtube/thumbnail", file, {
-      params: { videoId },
-      headers: { "Content-Type": file.type },
-    });
-
   const publishYoutubeVideo = async () => {
     if (pendingApproval?.type !== "youtube" || approvalLoading) return;
     const file = pendingApproval.video;
@@ -560,56 +544,15 @@ export default function Home() {
       setChatError("Choose a video file before publishing to YouTube.");
       return;
     }
-    setApprovalLoading(true);
     setChatError("");
-    setYoutubeUploadProgress(0);
     try {
-      const { data: session } = await api.post("/api/integrations/youtube/upload-session", {
-        title: pendingApproval.title,
-        description: pendingApproval.description,
+      enqueue(file, {
+        title: pendingApproval.title.trim(), description: pendingApproval.description,
         tags: pendingApproval.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
-        categoryId: pendingApproval.categoryId,
-        privacyStatus: pendingApproval.privacyStatus,
-        fileSize: file.size,
-        mimeType: file.type || "video/mp4",
+        categoryId: pendingApproval.categoryId, privacyStatus: pendingApproval.privacyStatus,
+        thumbnail: selectedThumbnail,
       });
-      const chunkSize = 8 * 1024 * 1024;
-      let offset = 0;
-      let result;
-      let attempts = 0;
-      while (offset < file.size) {
-        const end = Math.min(offset + chunkSize, file.size);
-        try {
-          const uploaded = await uploadVideoChunk({ url: session.uploadUrl, file, start: offset, end });
-          if (uploaded.range) offset = Number(uploaded.range.match(/-(\d+)$/)?.[1] || end - 1) + 1;
-          else offset = end;
-          const uploadResult = typeof uploaded.result === "string" ? JSON.parse(uploaded.result || "null") : uploaded.result;
-          if (uploadResult?.id) result = uploadResult;
-          attempts = 0;
-        } catch (error) {
-          if (error.message.includes("cancelled") || attempts >= 4) throw error;
-          attempts += 1;
-          await new Promise((resolve) => setTimeout(resolve, 700 * (2 ** attempts)));
-          const { data: probe } = await api.post("/api/integrations/youtube/upload-status", { uploadUrl: session.uploadUrl, fileSize: file.size });
-          if (probe.status === 200 || probe.status === 201) {
-            result = typeof probe.result === "string" ? JSON.parse(probe.result) : probe.result;
-            offset = file.size;
-          } else {
-            const range = probe.range;
-            offset = range ? Number(range.match(/-(\d+)$/)?.[1] || -1) + 1 : 0;
-          }
-        }
-      }
-      setYoutubeUploadProgress(100);
-      const videoId = result?.id;
-      let thumbnailNotice = "";
-      if (videoId && selectedThumbnail) {
-        try {
-          await uploadYoutubeThumbnail({ videoId, file: selectedThumbnail });
-        } catch (error) {
-          thumbnailNotice = ` ${error.message}`;
-        }
-      }
+      const title = pendingApproval.title;
       setPendingApproval(null);
       clearSelectedImage();
       if (thumbnailPreview) URL.revokeObjectURL(thumbnailPreview);
@@ -617,12 +560,10 @@ export default function Home() {
       setSelectedThumbnail(null);
       setMessages((previous) => [...previous, {
         role: "assistant",
-        content: videoId ? `Published **${pendingApproval.title}** to YouTube. [Open video](https://www.youtube.com/watch?v=${videoId}).${thumbnailNotice}` : `The video was uploaded to YouTube. Check your channel to confirm processing.${thumbnailNotice}`,
+        content: `Uploading **${title}** to YouTube in the background. You can keep chatting; progress and controls are in the upload capsule.`,
       }]);
     } catch (error) {
       setChatError(error?.response?.data?.message || error.message || "YouTube upload failed. Your video remains on this device; try again.");
-    } finally {
-      setApprovalLoading(false);
     }
   };
 

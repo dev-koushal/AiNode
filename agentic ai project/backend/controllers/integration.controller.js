@@ -408,10 +408,11 @@ export const createYouTubeUploadSession = async (req, res) => {
     if (!title?.trim() || title.length > 100 || !Number.isSafeInteger(fileSize) || fileSize <= 0 || !String(mimeType).startsWith("video/")) return res.status(400).json({ success: false, message: "Valid video metadata and file details are required." });
     const { oauth } = await getYoutubeClient(req.user._id);
     const { token } = await oauth.getAccessToken();
+    if (!token) throw new Error("Google did not return an access token.");
     const response = await axios.post("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
       snippet: { title, description, tags, categoryId },
       status: { privacyStatus, selfDeclaredMadeForKids: false, embeddable: true, license: "youtube" },
-    }, { headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mimeType, "X-Upload-Content-Length": String(fileSize) }, timeout: 30000 });
+    }, { headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": mimeType, "X-Upload-Content-Length": String(fileSize), ...(req.get("origin") ? { Origin: req.get("origin") } : {}) }, timeout: 30000 });
     const uploadUrl = response.headers.location;
     if (!uploadUrl || !isValidYouTubeUploadUrl(uploadUrl)) throw new Error("YouTube did not return a valid upload session URL.");
     youtubeAccessTokenCache.set(String(req.user._id), { token, expiresAt: Date.now() + 50 * 60 * 1000 });

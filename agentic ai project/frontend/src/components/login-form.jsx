@@ -88,14 +88,14 @@ export function LoginForm({ className, ...props }) {
                 <FieldDescription className="pt-3 text-center text-xs leading-6 text-[#76695f]">
                   By continuing, you agree to our{" "}
                   <a
-                    href="/terms"
+                    href="/terms.html"
                     className="text-[#5f5148] underline underline-offset-4 transition hover:text-[#352d28]"
                   >
                     Terms of Service
                   </a>{" "}
                   and{" "}
                   <a
-                    href="/privacy"
+                    href="/privacy.html"
                     className="text-[#5f5148] underline underline-offset-4 transition hover:text-[#352d28]"
                   >
                     Privacy Policy
