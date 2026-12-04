@@ -23,7 +23,7 @@ import ChatMessage from "@/components/chat/ChatMessage";
 import ConnectedServiceSelector from "@/components/chat/ConnectedServiceSelector";
 import api from "@/api";
 import { agentServiceCatalog } from "@/lib/agentCapabilities";
-import { useUploads } from "@/components/UploadProvider";
+import { useUploads } from "@/components/useUploads";
 
 const hideScrollbar =
   "[-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";

@@ -16,7 +16,7 @@ export default function useFetchMe() {
       try {
         const user = await fetchMeApi();
         dispatch(setUser(user));
-      } catch (error) {
+      } catch {
          dispatch(clearUser());
       }
     };

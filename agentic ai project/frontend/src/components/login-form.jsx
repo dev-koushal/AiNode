@@ -73,16 +73,25 @@ export function LoginForm({ className, ...props }) {
             <FieldGroup>
               <Field>
                 <Button
-                onClick={handleGoogleLogin}
+                  onClick={handleGoogleLogin}
+                  disabled={loading}
                   variant="outline"
                   type="button"
                   className="h-12 w-full gap-3 rounded-xl border-[#ded1c4] bg-[#fffdfa] text-sm font-medium text-[#352d28] transition hover:border-[#bc7c64] hover:bg-[#eee5db] hover:text-[#352d28]"
                 >
-                <FcGoogle/>
+                  <FcGoogle />
 
-                  Continue with Google
+                  {loading ? "Signing in..." : "Continue with Google"}
                 </Button>
               </Field>
+
+              {error && (
+                <Field>
+                  <p role="alert" className="text-center text-sm text-red-700">
+                    {error}
+                  </p>
+                </Field>
+              )}
 
               <Field>
                 <FieldDescription className="pt-3 text-center text-xs leading-6 text-[#76695f]">

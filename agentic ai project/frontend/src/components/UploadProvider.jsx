@@ -1,7 +1,6 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import api from "@/api";
-
-const UploadContext = createContext(null);
+import { UploadContext } from "@/components/upload-context";
 const CHUNK_SIZE = 8 * 1024 * 1024;
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
@@ -105,7 +104,7 @@ export function UploadProvider({ children }) {
           const probe = await request(uploadUrl, { body: null, signal: controller.signal, headers: { "Content-Range": `bytes */${job.file.size}` } });
           if (probe.status === 200 || probe.status === 201) {
             const result = JSON.parse(probe.text || "{}");
-            if (!result.id) throw new Error("YouTube completed the upload but returned no video ID.");
+            if (!result.id) throw new Error("YouTube completed the upload but returned no video ID.", { cause: error });
             if (job.metadata.thumbnail) await api.post("/api/integrations/youtube/thumbnail", job.metadata.thumbnail, { params: { videoId: result.id }, headers: { "Content-Type": job.metadata.thumbnail.type } });
             patchJob(id, { status: "completed", uploadedBytes: job.file.size, percentage: 100, videoUrl: `https://youtu.be/${result.id}`, videoId: result.id });
             return;
@@ -139,10 +138,4 @@ export function UploadProvider({ children }) {
 
   const value = useMemo(() => ({ jobs, enqueue, pause, resume, cancel, dismiss }), [jobs, enqueue, pause, resume, cancel, dismiss]);
   return <UploadContext.Provider value={value}>{children}</UploadContext.Provider>;
-}
-
-export function useUploads() {
-  const context = useContext(UploadContext);
-  if (!context) throw new Error("useUploads must be used within UploadProvider.");
-  return context;
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, ChevronDown, ChevronUp, Copy, Pause, Play, X } from "lucide-react";
-import { useUploads } from "@/components/UploadProvider";
+import { useUploads } from "@/components/useUploads";
 
 function formatBytes(bytes) {
   const gb = 1024 ** 3;

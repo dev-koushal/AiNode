@@ -1,7 +1,7 @@
 ﻿import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useMemo } from "react";
-import { ArrowLeft, Bot, CalendarDays, Check, ChevronDown, ExternalLink, Plus, ScanEye, Search as SearchIcon } from "lucide-react";
+import { ArrowLeft, Bot, CalendarDays, Check, ChevronDown, Code2, ExternalLink, Plus, ScanEye, Search as SearchIcon } from "lucide-react";
 import { FaGoogle, FaYoutube } from "react-icons/fa";
 import { SiNotion } from "react-icons/si";
 

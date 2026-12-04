@@ -1,8 +1,9 @@
 
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import cookieParser from "cookie-parser";
+import mongoose from "mongoose";
 import { connectDB } from "./config/db.js";
 import authRouter from "./routes/auth.routes.js";
 import agentRouter from "./routes/agent.routes.js";
@@ -11,7 +12,6 @@ import chatRouter from "./routes/chat.routes.js";
 import integrationRouter from "./routes/integration.route.js";
 import youtubeRouter from "./routes/youtube.route.js";
 import paymentRouter from "./routes/payment.routes.js";
-dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -36,6 +36,18 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
+app.get("/healthz", (_req, res) => {
+  res.status(200).json({ status: "ok" });
+});
+
+app.get("/readyz", (_req, res) => {
+  const databaseReady = mongoose.connection.readyState === 1;
+  res.status(databaseReady ? 200 : 503).json({
+    status: databaseReady ? "ready" : "not_ready",
+    database: databaseReady ? "connected" : "disconnected",
+  });
+});
+
 app.use("/api/auth",authRouter)
 app.use("/api/agents", agentRouter);
 app.use("/api/agent-chat", agentChatRouter);
@@ -45,10 +57,20 @@ app.use("/api/youtube", youtubeRouter);
 app.use("/api/payment", paymentRouter);
 
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`AInode API running at ${PORT}`);
 
   connectDB().catch((error) => {
     console.error("MongoDB connection failed:", error.message);
   });
 });
+
+const shutdown = (signal) => {
+  console.log(`${signal} received; shutting down AInode API.`);
+  server.close(() => {
+    mongoose.disconnect().finally(() => process.exit(0));
+  });
+};
+
+process.once("SIGTERM", () => shutdown("SIGTERM"));
+process.once("SIGINT", () => shutdown("SIGINT"));

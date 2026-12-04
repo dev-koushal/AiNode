@@ -7,8 +7,9 @@ import { app } from "../config/firebase.js";
 
 const cookieOptions = {
   httpOnly: true,
-  secure: false,
+  secure: process.env.NODE_ENV === "production",
   sameSite: "strict",
+  path: "/",
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
@@ -85,7 +86,17 @@ export const login = async (req, res) => {
   } catch (error) {
     console.error("Login error:", error.message);
 
-   
+    if (
+      error?.code === "auth/argument-error" ||
+      error?.code === "auth/id-token-expired" ||
+      error?.code === "auth/invalid-id-token"
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Your Google sign-in expired. Please try again.",
+      });
+    }
+
     return res.status(500).json({
       success: false,
       message: "Login failed.",
@@ -94,12 +105,8 @@ export const login = async (req, res) => {
 };
 
 export const logOut = async (req, res) => {
-  res.clearCookie("token", {
-    httpOnly: true,
-    secure: true,
-    sameSite: "none",
-    path: "/",
-  });
+  const { maxAge: _maxAge, ...clearCookieOptions } = cookieOptions;
+  res.clearCookie("token", clearCookieOptions);
 
   return res.status(200).json({
     success: true,
